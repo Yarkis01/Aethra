@@ -30,7 +30,15 @@
 /** Tabs fainter than this cannot be touched. */
 #define MIN_TOUCH_OPACITY 0.2f
 
-#define SCROLL_SPEED 14.0f
+/** Spring of the carousel: a little less damped than critical, so that the tabs settle with a small overshoot. */
+#define SPRING_STIFFNESS 260.0f
+#define SPRING_DAMPING 24.0f
+#define SPRING_STEP (1.0f / 240.0f)
+#define SPRING_REST 0.001f
+
+/** Time the glow of a pressed shoulder takes to fade, in seconds, and how much the shoulder shrinks under the press. */
+#define SHOULDER_GLOW_DURATION 0.25f
+#define SHOULDER_PRESS_SCALE 0.12f
 
 /** Tabs closer than this to the center are drawn as the active tab. */
 #define ACTIVE_DISTANCE 0.5f
@@ -144,28 +152,31 @@ static void draw_shoulder(const TabBar *bar, Skin *skin, const Theme *theme, boo
     SDL_FRect rect = get_shoulder_rect(bar, is_next);
     const TextTexture *glyph = is_next ? &bar->next_glyph : &bar->previous_glyph;
 
-    draw_rounded_rect(skin, rect, SHOULDER_HEIGHT / 2, theme->colors.surface_raised);
+    // A press lights the shoulder in the accent color and pushes it in a little
+    float glow = is_next ? bar->next_glow : bar->previous_glow;
+    float shrink = glow * SHOULDER_PRESS_SCALE;
+    SDL_FRect pressed = { rect.x + rect.w * shrink / 2.0f, rect.y + rect.h * shrink / 2.0f, rect.w * (1.0f - shrink), rect.h * (1.0f - shrink) };
+    SDL_Color background = draw_blend(theme->colors.surface_raised, theme->colors.accent, glow);
+    SDL_Color text = draw_blend(theme->colors.text_primary, theme->colors.on_accent, glow);
+
+    draw_rounded_rect(skin, pressed, (int)(pressed.h / 2.0f + 0.5f), background);
     draw_text(
         skin->renderer,
         glyph,
         rect.x + (rect.w - glyph->width) / 2.0f,
         rect.y + (rect.h - glyph->height) / 2.0f,
-        theme->colors.text_primary
+        text
     );
 }
 
 /**
- * @brief Draws the pill behind the centered tab; its width follows the tabs it moves between.
+ * @brief Draws the pill behind the centered tab, as wide as the widest tab so that it keeps its size.
  * @param bar Tab bar.
  * @param skin Skin providing the shapes.
  * @param theme Theme providing the colors.
  */
 static void draw_active_pill(const TabBar *bar, Skin *skin, const Theme *theme) {
-    int from = (int)floorf(bar->scroll);
-    float progress = bar->scroll - from;
-    float from_width = get_active_width(&bar->items[wrap_index(from, bar->item_count)]);
-    float to_width = get_active_width(&bar->items[wrap_index(from + 1, bar->item_count)]);
-    float width = math_lerp(from_width, to_width, progress);
+    float width = bar->spacing - TAB_GAP;
 
     float center_x = SCREEN_WIDTH / 2.0f;
     SDL_FRect pill = { center_x - width / 2.0f, bar->top + (TAB_BAR_HEIGHT - TAB_HEIGHT) / 2.0f, width, TAB_HEIGHT };
@@ -228,6 +239,8 @@ void tab_bar_refresh_texts(TabBar *bar, Skin *skin) {
 
 void tab_bar_move(TabBar *bar, int delta) {
     bar->target_position += delta;
+    if (delta < 0) bar->previous_glow = 1.0f;
+    if (delta > 0) bar->next_glow = 1.0f;
 }
 
 int tab_bar_get_active(const TabBar *bar) {
@@ -235,13 +248,28 @@ int tab_bar_get_active(const TabBar *bar) {
 }
 
 void tab_bar_update(TabBar *bar, float delta_time, bool is_animated) {
+    float fade = delta_time / SHOULDER_GLOW_DURATION;
+    bar->previous_glow = is_animated ? fmaxf(bar->previous_glow - fade, 0.0f) : 0.0f;
+    bar->next_glow = is_animated ? fmaxf(bar->next_glow - fade, 0.0f) : 0.0f;
+
     float target = (float)bar->target_position;
-    if (!is_animated || fabsf(target - bar->scroll) < 0.001f) {
+    if (!is_animated) {
         bar->scroll = target;
+        bar->velocity = 0.0f;
         return;
     }
 
-    bar->scroll = math_lerp(bar->scroll, target, math_smooth_factor(SCROLL_SPEED, delta_time));
+    // Small fixed steps keep the spring stable whatever the frame rate
+    for (float remaining = delta_time; remaining > 0.0f; remaining -= SPRING_STEP) {
+        float step = fminf(remaining, SPRING_STEP);
+        bar->velocity += ((target - bar->scroll) * SPRING_STIFFNESS - bar->velocity * SPRING_DAMPING) * step;
+        bar->scroll += bar->velocity * step;
+    }
+
+    if (fabsf(target - bar->scroll) < SPRING_REST && fabsf(bar->velocity) < SPRING_REST) {
+        bar->scroll = target;
+        bar->velocity = 0.0f;
+    }
 }
 
 int tab_bar_hit_test(const TabBar *bar, float x, float y) {

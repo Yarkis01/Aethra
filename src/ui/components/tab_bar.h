@@ -43,8 +43,13 @@ typedef struct {
     int item_count;
     /** Position the carousel moves to; it is not wrapped, so that moving across the end keeps its direction. */
     int target_position;
-    /** Animated position, follows target_position. */
+    /** Animated position, pulled toward target_position by a spring. */
     float scroll;
+    /** Speed of the carousel, in tabs per second. */
+    float velocity;
+    /** Glow of the L and R shoulders, 1 right after a press, fading to 0. */
+    float previous_glow;
+    float next_glow;
     /** Distance between the centers of two neighbouring tabs. */
     float spacing;
     TextTexture previous_glyph;

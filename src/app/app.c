@@ -15,6 +15,7 @@
 #include "ui/components/footer.h"
 #include "ui/components/header.h"
 #include "ui/components/tab_bar.h"
+#include "ui/layout.h"
 #include "ui/navigation.h"
 #include "ui/skin.h"
 #include "ui/theme.h"
@@ -27,6 +28,18 @@
 
 /** Farthest a finger can move between touching and lifting for the touch to count as a tap. */
 #define TAP_MAX_DISTANCE 24.0f
+
+/** Change of tab: the new content slides in from the side it comes from while the old one leaves the other way. */
+#define TRANSITION_DURATION 0.42f
+#define TRANSITION_DISTANCE 140.0f
+/** Overshoot of the incoming content, 0 for none (1.70158 is the classic "back" easing). */
+#define TRANSITION_OVERSHOOT 1.2f
+/** Part of the transition over which the old content fades out. */
+#define TRANSITION_FADE_OUT 0.55f
+/** Part of the transition over which the new content fades in. */
+#define TRANSITION_FADE_IN 0.35f
+/** Band of the screen where the content moves, between the tab bar and the footer. */
+#define TRANSITION_TOP (LAYOUT_CONTENT_TOP - 16)
 
 // Icons and labels of the tabs, in the order of AppTab
 static const TabBarSource TAB_SOURCES[APP_TAB_COUNT] = {
@@ -46,6 +59,21 @@ typedef struct {
 } Pointer;
 
 /**
+ * @brief Change of tab being animated.
+ */
+typedef struct {
+    bool is_active;
+    AppTab previous_tab;
+    /** 1 when the new tab comes from the right (R), -1 from the left (L). */
+    int direction;
+    /** From 0 to 1 over TRANSITION_DURATION. */
+    float progress;
+    /** Each tab is drawn into its own texture, then moved and faded as a whole. */
+    SDL_Texture *previous_layer;
+    SDL_Texture *next_layer;
+} TabTransition;
+
+/**
  * @brief State of the whole application.
  */
 typedef struct {
@@ -62,6 +90,7 @@ typedef struct {
     Navigation navigation;
     Header header;
     TabBar tab_bar;
+    TabTransition transition;
     Footer footer;
     Pointer pointer;
     bool is_screen_off;
@@ -212,7 +241,14 @@ static bool app_init(App *app) {
 static void app_move_tab(App *app, int delta) {
     if (delta == 0) return;
 
+    AppTab previous_tab = get_active_tab(app);
     tab_bar_move(&app->tab_bar, delta);
+    if (!app->settings.is_animations_enabled) return;
+
+    app->transition.is_active = true;
+    app->transition.previous_tab = previous_tab;
+    app->transition.direction = delta > 0 ? 1 : -1;
+    app->transition.progress = 0.0f;
 }
 
 /**
@@ -409,6 +445,11 @@ static void app_update(App *app, float delta_time) {
     theme_update(&app->theme, delta_time);
     header_update(&app->header, &app->skin, delta_time);
     tab_bar_update(&app->tab_bar, delta_time, app->settings.is_animations_enabled);
+    if (app->transition.is_active) {
+        app->transition.progress += delta_time / TRANSITION_DURATION;
+        if (app->transition.progress >= 1.0f || !app->settings.is_animations_enabled) app->transition.is_active = false;
+    }
+
     system_tab_update(&app->system_tab, &app->tab_context, delta_time, get_active_tab(app) == APP_TAB_SYSTEM);
     homebrew_tab_update(&app->homebrew_tab, &app->tab_context, delta_time);
 
@@ -416,6 +457,94 @@ static void app_update(App *app, float delta_time) {
 
     app->idle_time += delta_time;
     if (app->idle_time >= app->settings.screen_off_delay) app_turn_screen_off(app);
+}
+
+/**
+ * @brief Draws the content of a tab, without its dialog.
+ * @param app Application.
+ * @param tab Tab to draw.
+ */
+static void draw_tab_content(App *app, AppTab tab) {
+    if (tab == APP_TAB_SETTINGS) settings_tab_draw(&app->settings_tab, &app->tab_context);
+    if (tab == APP_TAB_SYSTEM) system_tab_draw(&app->system_tab, &app->tab_context);
+    if (tab == APP_TAB_HOMEBREW) homebrew_tab_draw(&app->homebrew_tab, &app->tab_context);
+}
+
+/**
+ * @brief Draws a tab into a texture the size of the screen, created the first time.
+ * @param app Application.
+ * @param layer Texture to draw into, created when NULL.
+ * @param tab Tab to draw.
+ * @return false when the texture cannot be used, so that the caller draws the tab directly.
+ */
+static bool draw_tab_layer(App *app, SDL_Texture **layer, AppTab tab) {
+    SDL_Renderer *renderer = app->platform.renderer;
+    if (*layer == NULL) {
+        *layer = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, SCREEN_WIDTH, SCREEN_HEIGHT);
+        if (*layer == NULL) return false;
+
+        SDL_SetTextureBlendMode(*layer, SDL_BLENDMODE_BLEND);
+    }
+
+    if (SDL_SetRenderTarget(renderer, *layer) != 0) return false;
+
+    // An opaque background keeps the edges of the texts clean once the layer is faded
+    SDL_Color background = app->theme.colors.background;
+    SDL_SetRenderDrawColor(renderer, background.r, background.g, background.b, 0xFF);
+    SDL_RenderClear(renderer);
+    draw_tab_content(app, tab);
+    SDL_SetRenderTarget(renderer, NULL);
+    return true;
+}
+
+/**
+ * @brief Eases out past the end, then back to it.
+ * @param t Progress from 0 to 1.
+ * @return The eased progress, a little above 1 near the end.
+ */
+static float ease_out_back(float t) {
+    float shifted = t - 1.0f;
+    return 1.0f + (TRANSITION_OVERSHOOT + 1.0f) * shifted * shifted * shifted + TRANSITION_OVERSHOOT * shifted * shifted;
+}
+
+/**
+ * @brief Copies the content band of a layer, moved sideways and faded.
+ * @param renderer Renderer.
+ * @param layer Layer to copy.
+ * @param offset Horizontal move, in pixels.
+ * @param opacity Opacity from 0 to 1.
+ */
+static void copy_layer(SDL_Renderer *renderer, SDL_Texture *layer, float offset, float opacity) {
+    if (opacity <= 0.0f) return;
+
+    int height = SCREEN_HEIGHT - FOOTER_HEIGHT - TRANSITION_TOP;
+    SDL_Rect source = { 0, TRANSITION_TOP, SCREEN_WIDTH, height };
+    SDL_FRect destination = { offset, TRANSITION_TOP, SCREEN_WIDTH, (float)height };
+    SDL_SetTextureAlphaMod(layer, (Uint8)(math_clamp(opacity, 0.0f, 1.0f) * 0xFF));
+    SDL_RenderCopyF(renderer, layer, &source, &destination);
+}
+
+/**
+ * @brief Draws the content of the active tab, sliding in during a change of tab.
+ * @param app Application.
+ */
+static void draw_content(App *app) {
+    TabTransition *transition = &app->transition;
+    AppTab tab = get_active_tab(app);
+    bool has_layers = transition->is_active
+        && draw_tab_layer(app, &transition->previous_layer, transition->previous_tab)
+        && draw_tab_layer(app, &transition->next_layer, tab);
+    if (!has_layers) {
+        draw_tab_content(app, tab);
+        return;
+    }
+
+    float progress = math_clamp(transition->progress, 0.0f, 1.0f);
+    float leaving = progress * progress;
+    float direction = (float)transition->direction;
+    SDL_Renderer *renderer = app->platform.renderer;
+    copy_layer(renderer, transition->previous_layer, -direction * TRANSITION_DISTANCE * leaving, 1.0f - progress / TRANSITION_FADE_OUT);
+    copy_layer(renderer, transition->next_layer, direction * TRANSITION_DISTANCE * (1.0f - ease_out_back(progress)), progress / TRANSITION_FADE_IN);
 }
 
 /**
@@ -433,14 +562,11 @@ static void app_draw(App *app) {
         header_draw(&app->header, &app->skin, &app->theme);
         tab_bar_draw(&app->tab_bar, &app->skin, &app->theme);
 
-        AppTab tab = get_active_tab(app);
-        if (tab == APP_TAB_SETTINGS) settings_tab_draw(&app->settings_tab, &app->tab_context);
-        if (tab == APP_TAB_SYSTEM) system_tab_draw(&app->system_tab, &app->tab_context);
-        if (tab == APP_TAB_HOMEBREW) homebrew_tab_draw(&app->homebrew_tab, &app->tab_context);
-
+        draw_content(app);
         footer_draw(&app->footer, &app->skin, &app->theme);
 
         // Dialogs cover the whole screen, footer included
+        AppTab tab = get_active_tab(app);
         if (tab == APP_TAB_SETTINGS) settings_tab_draw_dialog(&app->settings_tab, &app->tab_context);
         if (tab == APP_TAB_SYSTEM) system_tab_draw_dialog(&app->system_tab, &app->tab_context);
         if (tab == APP_TAB_HOMEBREW) homebrew_tab_draw_dialog(&app->homebrew_tab, &app->tab_context);
@@ -460,6 +586,8 @@ static void app_shutdown(App *app) {
     system_tab_destroy(&app->system_tab);
     settings_tab_destroy(&app->settings_tab);
     footer_destroy(&app->footer);
+    if (app->transition.previous_layer != NULL) SDL_DestroyTexture(app->transition.previous_layer);
+    if (app->transition.next_layer != NULL) SDL_DestroyTexture(app->transition.next_layer);
     tab_bar_destroy(&app->tab_bar);
     header_destroy(&app->header);
     skin_destroy(&app->skin);

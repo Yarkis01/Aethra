@@ -1,0 +1,294 @@
+#include "app/settings.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "platform/platform.h"
+#include "shared/file_utils.h"
+#include "shared/ini.h"
+
+#define SECTION_INTERFACE "interface"
+#define SECTION_GENERAL "general"
+#define SECTION_HOMEBREW "homebrew"
+
+#define KEY_THEME "theme"
+#define KEY_LANGUAGE "language"
+#define KEY_ANIMATIONS "animations"
+#define KEY_SOUND_EFFECTS "sound_effects"
+#define KEY_STARTUP_TAB "startup_tab"
+#define KEY_SCREEN_OFF_DELAY "screen_off_delay"
+#define KEY_FAVORITE "favorite"
+
+#define VALUE_TRUE "true"
+#define VALUE_FALSE "false"
+
+#define SETTINGS_PATH_LENGTH 512
+
+#define DEFAULT_SCREEN_OFF_DELAY 300
+
+// Names written in the file, indexed by their enum value
+static const char *const THEME_NAMES[THEME_MODE_COUNT] = {
+    [THEME_MODE_DARK] = "dark",
+    [THEME_MODE_OLED] = "oled",
+    [THEME_MODE_LIGHT] = "light",
+};
+
+static const char *const LANGUAGE_NAMES[SETTINGS_LANGUAGE_COUNT] = {
+    [SETTINGS_LANGUAGE_SYSTEM] = "system",
+    [SETTINGS_LANGUAGE_ENGLISH] = "en",
+    [SETTINGS_LANGUAGE_FRENCH] = "fr",
+};
+
+static const char *const TAB_NAMES[APP_TAB_COUNT] = {
+    [APP_TAB_SETTINGS] = "settings",
+    [APP_TAB_SYSTEM] = "system",
+    [APP_TAB_HOMEBREW] = "homebrew",
+};
+
+/**
+ * @brief Builds the full path of a file of the config directory.
+ * @param buffer Buffer of SETTINGS_PATH_LENGTH bytes receiving the path.
+ * @param file_name Name of the file.
+ */
+static void build_config_path(char *buffer, const char *file_name) {
+    snprintf(buffer, SETTINGS_PATH_LENGTH, "%s/%s", platform_get_config_directory(), file_name);
+}
+
+/**
+ * @brief Finds the index of a name in a table of names.
+ * @param names Table of names.
+ * @param count Number of names in the table.
+ * @param value Name to look for.
+ * @return The index, or -1 when the name is unknown.
+ */
+static int find_name(const char *const *names, int count, const char *value) {
+    for (int index = 0; index < count; index++) {
+        if (strcmp(names[index], value) == 0) return index;
+    }
+
+    return -1;
+}
+
+/**
+ * @brief Reads a boolean value, keeping the current one when the text is not a boolean.
+ * @param target Value to update.
+ * @param value Text read from the file.
+ */
+static void read_bool(bool *target, const char *value) {
+    if (strcmp(value, VALUE_TRUE) == 0) *target = true;
+    else if (strcmp(value, VALUE_FALSE) == 0) *target = false;
+}
+
+/**
+ * @brief Reads the screen off delay, keeping the current one when the text is not a valid number of seconds.
+ * @param target Value to update.
+ * @param value Text read from the file.
+ */
+static void read_screen_off_delay(int *target, const char *value) {
+    char *end = NULL;
+    long delay = strtol(value, &end, 10);
+    if (end == value || *end != '\0') return;
+    if (delay < 0 || delay > SETTINGS_MAX_SCREEN_OFF_DELAY) return;
+
+    *target = (int)delay;
+}
+
+/**
+ * @brief Finds a favorite by its path.
+ * @param settings Settings holding the favorites.
+ * @param path Path of the homebrew.
+ * @return Index of the favorite, -1 when the homebrew is not a favorite.
+ */
+static int find_favorite(const Settings *settings, const char *path) {
+    for (int index = 0; index < settings->favorite_count; index++) {
+        if (strcmp(settings->favorites[index], path) == 0) return index;
+    }
+
+    return -1;
+}
+
+/**
+ * @brief Adds a favorite at the end of the list. Duplicates, empty or too long paths are ignored.
+ * @param settings Settings holding the favorites.
+ * @param path Path of the homebrew.
+ * @return true if the favorite was added.
+ */
+static bool add_favorite(Settings *settings, const char *path) {
+    if (path[0] == '\0' || strlen(path) >= SETTINGS_FAVORITE_PATH_LENGTH) return false;
+    if (settings->favorite_count >= SETTINGS_MAX_FAVORITES || find_favorite(settings, path) >= 0) return false;
+
+    snprintf(settings->favorites[settings->favorite_count], SETTINGS_FAVORITE_PATH_LENGTH, "%s", path);
+    settings->favorite_count++;
+    return true;
+}
+
+/**
+ * @brief Applies one entry of the file to the settings. Unknown entries are ignored.
+ * @param context Settings to fill.
+ * @param section Section of the entry.
+ * @param key Key of the entry.
+ * @param value Value of the entry.
+ */
+static void handle_entry(void *context, const char *section, const char *key, const char *value) {
+    Settings *settings = context;
+
+    if (strcmp(section, SECTION_INTERFACE) == 0) {
+        if (strcmp(key, KEY_THEME) == 0) {
+            int theme = find_name(THEME_NAMES, THEME_MODE_COUNT, value);
+            if (theme >= 0) settings->theme = (ThemeMode)theme;
+        } else if (strcmp(key, KEY_LANGUAGE) == 0) {
+            int language = find_name(LANGUAGE_NAMES, SETTINGS_LANGUAGE_COUNT, value);
+            if (language >= 0) settings->language = (SettingsLanguage)language;
+        } else if (strcmp(key, KEY_ANIMATIONS) == 0) {
+            read_bool(&settings->is_animations_enabled, value);
+        } else if (strcmp(key, KEY_SOUND_EFFECTS) == 0) {
+            read_bool(&settings->is_sound_effects_enabled, value);
+        }
+        return;
+    }
+
+    if (strcmp(section, SECTION_GENERAL) == 0) {
+        if (strcmp(key, KEY_STARTUP_TAB) == 0) {
+            int tab = find_name(TAB_NAMES, APP_TAB_COUNT, value);
+            if (tab >= 0) settings->startup_tab = (AppTab)tab;
+        } else if (strcmp(key, KEY_SCREEN_OFF_DELAY) == 0) {
+            read_screen_off_delay(&settings->screen_off_delay, value);
+        }
+        return;
+    }
+
+    // Each favorite is its own "favorite = path" line
+    if (strcmp(section, SECTION_HOMEBREW) == 0 && strcmp(key, KEY_FAVORITE) == 0) add_favorite(settings, value);
+}
+
+/**
+ * @brief Writes the settings in INI format.
+ * @param file Open file to write to.
+ * @param settings Settings to write.
+ * @return true if every write succeeded, false otherwise.
+ */
+static bool write_settings(FILE *file, const Settings *settings) {
+    int written = fprintf(
+        file,
+        "; Aethra settings, rewritten each time a setting changes\n"
+        "[" SECTION_INTERFACE "]\n"
+        KEY_THEME " = %s\n"
+        KEY_LANGUAGE " = %s\n"
+        KEY_ANIMATIONS " = %s\n"
+        KEY_SOUND_EFFECTS " = %s\n"
+        "\n"
+        "[" SECTION_GENERAL "]\n"
+        KEY_STARTUP_TAB " = %s\n"
+        KEY_SCREEN_OFF_DELAY " = %d\n",
+        THEME_NAMES[settings->theme],
+        LANGUAGE_NAMES[settings->language],
+        settings->is_animations_enabled ? VALUE_TRUE : VALUE_FALSE,
+        settings->is_sound_effects_enabled ? VALUE_TRUE : VALUE_FALSE,
+        TAB_NAMES[settings->startup_tab],
+        settings->screen_off_delay
+    );
+
+    if (written <= 0) return false;
+
+    if (fprintf(file, "\n[" SECTION_HOMEBREW "]\n") <= 0) return false;
+    for (int index = 0; index < settings->favorite_count; index++) {
+        if (fprintf(file, KEY_FAVORITE " = %s\n", settings->favorites[index]) <= 0) return false;
+    }
+
+    return true;
+}
+
+void settings_set_defaults(Settings *settings) {
+    settings->theme = THEME_MODE_DARK;
+    settings->language = SETTINGS_LANGUAGE_SYSTEM;
+    settings->is_animations_enabled = true;
+    settings->is_sound_effects_enabled = true;
+    settings->startup_tab = APP_TAB_HOMEBREW;
+    settings->screen_off_delay = DEFAULT_SCREEN_OFF_DELAY;
+    settings->favorite_count = 0;
+}
+
+void settings_reset_keeping_favorites(Settings *settings) {
+    int favorite_count = settings->favorite_count;
+    settings_set_defaults(settings);
+    settings->favorite_count = favorite_count;
+}
+
+bool settings_equals(const Settings *first, const Settings *second) {
+    if (first->theme != second->theme
+        || first->language != second->language
+        || first->is_animations_enabled != second->is_animations_enabled
+        || first->is_sound_effects_enabled != second->is_sound_effects_enabled
+        || first->startup_tab != second->startup_tab
+        || first->screen_off_delay != second->screen_off_delay
+        || first->favorite_count != second->favorite_count) {
+        return false;
+    }
+
+    for (int index = 0; index < first->favorite_count; index++) {
+        if (strcmp(first->favorites[index], second->favorites[index]) != 0) return false;
+    }
+
+    return true;
+}
+
+bool settings_is_favorite(const Settings *settings, const char *path) {
+    return find_favorite(settings, path) >= 0;
+}
+
+bool settings_toggle_favorite(Settings *settings, const char *path) {
+    int index = find_favorite(settings, path);
+    if (index < 0) return add_favorite(settings, path);
+
+    // Keep the order of the remaining favorites
+    for (int next = index + 1; next < settings->favorite_count; next++) {
+        memcpy(settings->favorites[next - 1], settings->favorites[next], SETTINGS_FAVORITE_PATH_LENGTH);
+    }
+
+    settings->favorite_count--;
+    return false;
+}
+
+bool settings_load(Settings *settings) {
+    char path[SETTINGS_PATH_LENGTH];
+    build_config_path(path, SETTINGS_FILE_NAME);
+
+    return ini_parse_file(path, handle_entry, settings);
+}
+
+bool settings_save(const Settings *settings) {
+    if (!file_create_directories(platform_get_config_directory())) {
+        SDL_Log("Cannot create the config directory %s", platform_get_config_directory());
+        return false;
+    }
+
+    char path[SETTINGS_PATH_LENGTH];
+    char temporary_path[SETTINGS_PATH_LENGTH];
+    build_config_path(path, SETTINGS_FILE_NAME);
+    build_config_path(temporary_path, SETTINGS_FILE_NAME ".tmp");
+
+    FILE *file = fopen(temporary_path, "w");
+    if (file == NULL) {
+        SDL_Log("Cannot write %s", temporary_path);
+        return false;
+    }
+
+    bool is_written = write_settings(file, settings);
+    // fclose flushes the buffer, so its result matters as much as the writes
+    is_written = fclose(file) == 0 && is_written;
+    if (!is_written) {
+        remove(temporary_path);
+        SDL_Log("Cannot write %s", temporary_path);
+        return false;
+    }
+
+    // rename does not replace an existing file on Windows nor on the Switch
+    remove(path);
+    if (rename(temporary_path, path) != 0) {
+        SDL_Log("Cannot replace %s", path);
+        return false;
+    }
+
+    return true;
+}

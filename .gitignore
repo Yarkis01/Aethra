@@ -1,0 +1,16 @@
+# Build directories
+build-pc/
+build-switch/
+build/
+
+# Switch artifacts
+*.nro
+*.nacp
+*.elf
+*.nso
+*.pfs0
+
+# Editors
+.vscode/
+.idea/
+*.swp

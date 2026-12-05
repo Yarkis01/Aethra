@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 48 48" role="img" aria-label="Aethra">
+  <rect width="48" height="48" rx="11" fill="#161A21"/>
+  <g transform="translate(8.16 8.16) scale(0.66)" fill="none">
+    <path d="M10 40 L24 8 L38 40" stroke="#EEF1F5" stroke-width="6.5" stroke-linejoin="miter"/>
+    <path d="M1 32 Q24 21 47 32" stroke="#4C8DFF" stroke-width="5" stroke-linecap="round"/>
+  </g>
+</svg>

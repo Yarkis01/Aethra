@@ -1,0 +1,111 @@
+#ifndef AETHRA_APP_SETTINGS_H
+#define AETHRA_APP_SETTINGS_H
+
+#include <stdbool.h>
+
+#include "ui/theme.h"
+
+/** Name of the settings file, inside the config directory of the platform. */
+#define SETTINGS_FILE_NAME "settings.ini"
+
+/** Longest delay accepted before the screen turns off, in seconds. */
+#define SETTINGS_MAX_SCREEN_OFF_DELAY 3600
+
+/** Most homebrews that can be marked as favorites. */
+#define SETTINGS_MAX_FAVORITES 64
+
+/** Longest path of a favorite homebrew, terminator included. */
+#define SETTINGS_FAVORITE_PATH_LENGTH 256
+
+/**
+ * @brief Language chosen by the user.
+ */
+typedef enum {
+    /** Follow the language of the console, English when it is not supported. */
+    SETTINGS_LANGUAGE_SYSTEM,
+    SETTINGS_LANGUAGE_ENGLISH,
+    SETTINGS_LANGUAGE_FRENCH,
+    SETTINGS_LANGUAGE_COUNT
+} SettingsLanguage;
+
+/**
+ * @brief Tabs of the main screen, in carousel order.
+ */
+typedef enum {
+    APP_TAB_SETTINGS,
+    APP_TAB_SYSTEM,
+    APP_TAB_HOMEBREW,
+    APP_TAB_COUNT
+} AppTab;
+
+/**
+ * @brief Preferences of the user, kept between launches.
+ */
+typedef struct {
+    ThemeMode theme;
+    SettingsLanguage language;
+    bool is_animations_enabled;
+    bool is_sound_effects_enabled;
+    /** Tab shown when Aethra starts. */
+    AppTab startup_tab;
+    /** Idle time before the screen turns off, in seconds. 0 keeps it on. */
+    int screen_off_delay;
+    /** Paths of the favorite homebrews, in the order they were added. */
+    char favorites[SETTINGS_MAX_FAVORITES][SETTINGS_FAVORITE_PATH_LENGTH];
+    int favorite_count;
+} Settings;
+
+/**
+ * @brief Fills the settings with their default values.
+ * @param settings Settings to fill.
+ */
+void settings_set_defaults(Settings *settings);
+
+/**
+ * @brief Puts every setting back to its default value, keeping the favorites.
+ * @param settings Settings to reset.
+ */
+void settings_reset_keeping_favorites(Settings *settings);
+
+/**
+ * @brief Compares two sets of settings.
+ * @param first First set.
+ * @param second Second set.
+ * @return true if every setting and favorite is the same.
+ */
+bool settings_equals(const Settings *first, const Settings *second);
+
+/**
+ * @brief Checks whether a homebrew is a favorite.
+ * @param settings Settings holding the favorites.
+ * @param path Path of the homebrew.
+ * @return true if the homebrew is a favorite.
+ */
+bool settings_is_favorite(const Settings *settings, const char *path);
+
+/**
+ * @brief Adds a homebrew to the favorites, or removes it when it already is one.
+ * @param settings Settings holding the favorites.
+ * @param path Path of the homebrew.
+ * @return true if the homebrew is a favorite afterwards.
+ */
+bool settings_toggle_favorite(Settings *settings, const char *path);
+
+/**
+ * @brief Reads the settings file. Missing or invalid values keep their defaults.
+ * @param settings Settings to fill.
+ * @return true if the file was read, false if it does not exist yet or cannot be opened.
+ */
+bool settings_load(Settings *settings);
+
+/**
+ * @brief Writes the settings file, creating its folder if needed.
+ *
+ * The file is first written next to the old one, then swapped in, so that a crash never leaves it half written.
+ *
+ * @param settings Settings to write.
+ * @return true on success, false otherwise.
+ */
+bool settings_save(const Settings *settings);
+
+#endif

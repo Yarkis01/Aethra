@@ -9,7 +9,7 @@ Utilitaire homebrew (.nro) pour Switch pucée, conçu de zéro, avec une UX mode
 ## Fonctionnalités envisagées (par ordre de roadmap)
 
 1. Socle graphique SDL2 + design system (tuiles, thème clair/sombre, animations)
-2. Navigation (manette + tactile), raccourcis personnalisables
+2. Navigation (manette + tactile)
 3. Accueil + informations système (stockage, batterie, firmware, environnement)
 4. Redémarrage vers Hekate UMS (Erista et Mariko)
 5. FTP

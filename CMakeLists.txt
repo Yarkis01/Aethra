@@ -79,6 +79,10 @@ if(NINTENDO_SWITCH)
     target_compile_options(aethra PRIVATE ${SDL_STATIC_CFLAGS})
     target_link_libraries(aethra PRIVATE ${SDL_STATIC_LDFLAGS})
 
+    # The loader of the forwarders is built first, then embedded in Aethra
+    include(loader/loader.cmake)
+    target_link_libraries(aethra PRIVATE aethra_loader_binaries)
+
     nx_generate_nacp(
         OUTPUT aethra.nacp
         NAME "Aethra"

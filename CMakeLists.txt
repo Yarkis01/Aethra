@@ -30,6 +30,7 @@ set(COMMON_SOURCES
     src/shared/i18n/lang_en.c
     src/shared/i18n/lang_fr.c
     src/shared/ini.c
+    src/shared/logger.c
     src/ui/components/controls.c
     src/ui/components/dialog.c
     src/ui/components/footer.c

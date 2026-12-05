@@ -11,6 +11,7 @@
 #include "features/system/system_tab.h"
 #include "platform/platform.h"
 #include "shared/i18n/i18n.h"
+#include "shared/logger.h"
 #include "shared/math_utils.h"
 #include "ui/components/footer.h"
 #include "ui/components/header.h"
@@ -196,7 +197,12 @@ static TabRequest dispatch_tap(App *app, float x, float y) {
  */
 static bool app_init(App *app) {
     *app = (App){ 0 };
-    if (!platform_init(&app->platform)) return false;
+    if (!logger_init(platform_get_config_directory())) SDL_Log("The log file cannot be written");
+    SDL_Log("Aethra %s", AETHRA_VERSION);
+    if (!platform_init(&app->platform)) {
+        logger_shutdown();
+        return false;
+    }
 
     settings_set_defaults(&app->settings);
     if (!settings_load(&app->settings)) SDL_Log("No settings file yet, using the defaults");
@@ -210,6 +216,7 @@ static bool app_init(App *app) {
         skin_destroy(&app->skin);
         sound_shutdown();
         platform_shutdown(&app->platform);
+        logger_shutdown();
         return false;
     }
 
@@ -599,6 +606,7 @@ static void app_shutdown(App *app) {
     skin_destroy(&app->skin);
     sound_shutdown();
     platform_shutdown(&app->platform);
+    logger_shutdown();
 }
 
 int app_run(void) {

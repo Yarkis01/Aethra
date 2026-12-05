@@ -1,0 +1,317 @@
+#include "ui/components/dialog.h"
+
+#include "platform/platform.h"
+#include "ui/draw.h"
+#include "ui/sound.h"
+
+#define PADDING 24
+#define SECTION_GAP 16
+#define TITLE_FONT_SIZE 22
+#define MESSAGE_FONT_SIZE 17
+
+#define ITEM_GAP 8
+#define ITEM_HEIGHT 52
+#define ITEM_WITH_SUBTITLE_HEIGHT 72
+#define ITEM_PADDING 18
+#define ITEM_ICON_SIZE 26
+#define ITEM_ICON_GAP 16
+#define ITEM_TITLE_FONT_SIZE 19
+#define ITEM_SUBTITLE_FONT_SIZE 14
+#define ITEM_SUBTITLE_GAP 2
+#define ITEM_CHECK_SIZE 20
+#define ITEM_FOCUS_GAP 3
+
+#define HINT_GLYPH_SIZE 26
+#define HINT_GLYPH_FONT_SIZE 14
+#define HINT_LABEL_FONT_SIZE 15
+#define HINT_INNER_GAP 8
+#define HINT_GAP 24
+#define HINT_TOUCH_PADDING 10
+
+/**
+ * @brief Positions of the parts of the panel, derived from the rendered texts.
+ */
+typedef struct {
+    float items_top;
+    SDL_FRect confirm_hint;
+    SDL_FRect cancel_hint;
+} DialogLayout;
+
+/**
+ * @brief Gets the height of a choice.
+ * @param item Choice to measure.
+ * @return Height of its row.
+ */
+static float get_item_height(const DialogItem *item) {
+    return item->subtitle != DIALOG_NO_TEXT ? ITEM_WITH_SUBTITLE_HEIGHT : ITEM_HEIGHT;
+}
+
+/**
+ * @brief Gets the width of a hint: its glyph and its label.
+ * @param label Rendered label.
+ * @return The width, in pixels.
+ */
+static float get_hint_width(const TextTexture *label) {
+    return HINT_GLYPH_SIZE + HINT_INNER_GAP + label->width;
+}
+
+/**
+ * @brief Computes where the choices and the hints sit in the panel.
+ * @param dialog Dialog with rendered texts.
+ * @return The layout.
+ */
+static DialogLayout compute_layout(const Dialog *dialog) {
+    DialogLayout layout;
+    float y = dialog->panel.y + PADDING + dialog->title.height + SECTION_GAP;
+    if (dialog->content.message != DIALOG_NO_TEXT) y += dialog->message.height + SECTION_GAP;
+    layout.items_top = y;
+
+    float hints_top = dialog->panel.y + dialog->panel.h - PADDING - HINT_GLYPH_SIZE;
+    float right = dialog->panel.x + dialog->panel.w - PADDING;
+    float cancel_width = get_hint_width(&dialog->cancel_label);
+    float confirm_width = get_hint_width(&dialog->confirm_label);
+    layout.cancel_hint = (SDL_FRect){ right - cancel_width, hints_top, cancel_width, HINT_GLYPH_SIZE };
+    layout.confirm_hint = (SDL_FRect){ layout.cancel_hint.x - HINT_GAP - confirm_width, hints_top, confirm_width, HINT_GLYPH_SIZE };
+    return layout;
+}
+
+/**
+ * @brief Renders every text of the dialog and sizes its panel.
+ * @param dialog Dialog to render.
+ * @param skin Skin providing the fonts.
+ */
+static void render_texts(Dialog *dialog, Skin *skin) {
+    SDL_Renderer *renderer = skin->renderer;
+    const DialogContent *content = &dialog->content;
+    int text_width = (int)content->width - PADDING * 2;
+
+    text_texture_set(&dialog->title, renderer, skin_get_font(skin, TITLE_FONT_SIZE, true), i18n_get(content->title), text_width);
+
+    text_texture_destroy(&dialog->message);
+    if (content->message != DIALOG_NO_TEXT)
+        text_texture_set(&dialog->message, renderer, skin_get_font(skin, MESSAGE_FONT_SIZE, false), i18n_get(content->message), text_width);
+
+    float items_height = 0.0f;
+    for (int index = 0; index < content->item_count; index++) {
+        const DialogItem *item = &content->items[index];
+        DialogItemTexts *texts = &dialog->item_texts[index];
+        text_texture_set(&texts->title, renderer, skin_get_font(skin, ITEM_TITLE_FONT_SIZE, true), i18n_get(item->title), 0);
+
+        text_texture_destroy(&texts->subtitle);
+        if (item->subtitle != DIALOG_NO_TEXT)
+            text_texture_set(&texts->subtitle, renderer, skin_get_font(skin, ITEM_SUBTITLE_FONT_SIZE, false), i18n_get(item->subtitle), 0);
+
+        items_height += get_item_height(item) + (index > 0 ? ITEM_GAP : 0);
+    }
+
+    TTF_Font *glyph_font = skin_get_font(skin, HINT_GLYPH_FONT_SIZE, true);
+    TTF_Font *label_font = skin_get_font(skin, HINT_LABEL_FONT_SIZE, false);
+    text_texture_set(&dialog->confirm_glyph, renderer, glyph_font, "A", 0);
+    text_texture_set(&dialog->cancel_glyph, renderer, glyph_font, "B", 0);
+    text_texture_set(&dialog->confirm_label, renderer, label_font, i18n_get(content->confirm_label), 0);
+    text_texture_set(&dialog->cancel_label, renderer, label_font, i18n_get(content->cancel_label), 0);
+
+    float height = PADDING + dialog->title.height + SECTION_GAP + HINT_GLYPH_SIZE + PADDING;
+    if (content->message != DIALOG_NO_TEXT) height += dialog->message.height + SECTION_GAP;
+    if (content->item_count > 0) height += items_height + SECTION_GAP;
+
+    dialog->panel = (SDL_FRect){
+        (SCREEN_WIDTH - content->width) / 2.0f,
+        (SCREEN_HEIGHT - height) / 2.0f,
+        content->width,
+        height,
+    };
+}
+
+/**
+ * @brief Moves the focus to the next enabled choice in a direction, staying put at the ends.
+ * @param dialog Dialog.
+ * @param step 1 to go down, -1 to go up.
+ */
+static void move_focus(Dialog *dialog, int step) {
+    if (dialog->content.item_count == 0) return;
+
+    for (int index = dialog->focused_index + step; index >= 0 && index < dialog->content.item_count; index += step) {
+        if (!dialog->content.items[index].is_enabled) continue;
+
+        dialog->focused_index = index;
+        sound_play(SOUND_EFFECT_LIST_FOCUS);
+        return;
+    }
+
+    sound_play(SOUND_EFFECT_LIST_LIMIT);
+}
+
+/**
+ * @brief Plays the sound of an answer to the dialog.
+ * @param result What the user did.
+ * @return The same result, so that it can be returned at once.
+ */
+static DialogResult play_result(DialogResult result) {
+    if (result == DIALOG_RESULT_CONFIRMED) sound_play(SOUND_EFFECT_CONFIRM);
+    if (result == DIALOG_RESULT_CANCELLED) sound_play(SOUND_EFFECT_BACK);
+    return result;
+}
+
+/**
+ * @brief Draws a hint of the panel: a glyph in a circle followed by its label.
+ * @param skin Skin providing the shapes.
+ * @param theme Theme providing the colors.
+ * @param rect Area of the hint.
+ * @param glyph Rendered glyph.
+ * @param label Rendered label.
+ */
+static void draw_hint(Skin *skin, const Theme *theme, SDL_FRect rect, const TextTexture *glyph, const TextTexture *label) {
+    float center_y = rect.y + HINT_GLYPH_SIZE / 2.0f;
+    SDL_FRect circle = { rect.x, rect.y, HINT_GLYPH_SIZE, HINT_GLYPH_SIZE };
+    draw_rounded_rect(skin, circle, HINT_GLYPH_SIZE / 2, theme->colors.inverse_background);
+    draw_text(skin->renderer, glyph, circle.x + (HINT_GLYPH_SIZE - glyph->width) / 2.0f, center_y - glyph->height / 2.0f, theme->colors.inverse_text);
+    draw_text(skin->renderer, label, circle.x + HINT_GLYPH_SIZE + HINT_INNER_GAP, center_y - label->height / 2.0f, theme->colors.text_secondary);
+}
+
+/**
+ * @brief Draws one choice of the list.
+ * @param dialog Dialog.
+ * @param skin Skin providing the shapes and icons.
+ * @param theme Theme providing the colors.
+ * @param index Index of the choice.
+ * @param rect Row of the choice.
+ */
+static void draw_item(const Dialog *dialog, Skin *skin, const Theme *theme, int index, SDL_FRect rect) {
+    const DialogItem *item = &dialog->content.items[index];
+    const DialogItemTexts *texts = &dialog->item_texts[index];
+    bool is_focused = index == dialog->focused_index;
+
+    if (is_focused) {
+        draw_rounded_rect(skin, rect, THEME_RADIUS_INNER, theme->colors.surface_raised);
+        draw_focus_ring(skin, rect, THEME_RADIUS_INNER, ITEM_FOCUS_GAP, theme->colors.accent);
+    }
+
+    SDL_Color color = item->is_enabled ? theme->colors.text_primary : theme->colors.text_secondary;
+    float center_y = rect.y + rect.h / 2.0f;
+    float x = rect.x + ITEM_PADDING;
+    if (item->icon != DIALOG_NO_ICON) {
+        draw_icon(skin, item->icon, ITEM_ICON_SIZE, x, center_y - ITEM_ICON_SIZE / 2.0f, color);
+        x += ITEM_ICON_SIZE + ITEM_ICON_GAP;
+    }
+
+    float block_height = texts->title.height;
+    if (item->subtitle != DIALOG_NO_TEXT) block_height += ITEM_SUBTITLE_GAP + texts->subtitle.height;
+
+    float y = center_y - block_height / 2.0f;
+    draw_text(skin->renderer, &texts->title, x, y, color);
+    if (item->subtitle != DIALOG_NO_TEXT)
+        draw_text(skin->renderer, &texts->subtitle, x, y + texts->title.height + ITEM_SUBTITLE_GAP, theme->colors.text_secondary);
+
+    if (item->is_checked) {
+        float check_x = rect.x + rect.w - ITEM_PADDING - ITEM_CHECK_SIZE;
+        draw_icon(skin, ICON_CHECK, ITEM_CHECK_SIZE, check_x, center_y - ITEM_CHECK_SIZE / 2.0f, theme->colors.accent);
+    }
+}
+
+void dialog_open(Dialog *dialog, Skin *skin, const DialogContent *content, int focused_index) {
+    dialog_close(dialog);
+
+    sound_play(SOUND_EFFECT_POPUP);
+    dialog->is_open = true;
+    dialog->content = *content;
+    dialog->focused_index = content->item_count > 0 ? focused_index : -1;
+    if (content->item_count > 0 && !content->items[focused_index].is_enabled) {
+        dialog->focused_index = -1;
+        move_focus(dialog, 1);
+    }
+
+    render_texts(dialog, skin);
+}
+
+void dialog_close(Dialog *dialog) {
+    text_texture_destroy(&dialog->title);
+    text_texture_destroy(&dialog->message);
+    for (int index = 0; index < DIALOG_MAX_ITEMS; index++) {
+        text_texture_destroy(&dialog->item_texts[index].title);
+        text_texture_destroy(&dialog->item_texts[index].subtitle);
+    }
+
+    text_texture_destroy(&dialog->confirm_glyph);
+    text_texture_destroy(&dialog->cancel_glyph);
+    text_texture_destroy(&dialog->confirm_label);
+    text_texture_destroy(&dialog->cancel_label);
+    dialog->is_open = false;
+}
+
+void dialog_refresh_texts(Dialog *dialog, Skin *skin) {
+    if (dialog->is_open) render_texts(dialog, skin);
+}
+
+DialogResult dialog_handle_actions(Dialog *dialog, uint32_t actions) {
+    if (actions & (1u << ACTION_BACK)) return play_result(DIALOG_RESULT_CANCELLED);
+    if (actions & (1u << ACTION_CONFIRM)) return play_result(DIALOG_RESULT_CONFIRMED);
+
+    if (actions & (1u << ACTION_UP)) move_focus(dialog, -1);
+    if (actions & (1u << ACTION_DOWN)) move_focus(dialog, 1);
+
+    return DIALOG_RESULT_NONE;
+}
+
+DialogResult dialog_handle_tap(Dialog *dialog, float x, float y) {
+    SDL_FPoint point = { x, y };
+    DialogLayout layout = compute_layout(dialog);
+
+    SDL_FRect confirm = layout.confirm_hint;
+    SDL_FRect cancel = layout.cancel_hint;
+    confirm.y -= HINT_TOUCH_PADDING;
+    confirm.h += HINT_TOUCH_PADDING * 2;
+    cancel.y -= HINT_TOUCH_PADDING;
+    cancel.h += HINT_TOUCH_PADDING * 2;
+    if (SDL_PointInFRect(&point, &cancel)) return play_result(DIALOG_RESULT_CANCELLED);
+    if (SDL_PointInFRect(&point, &confirm)) return play_result(DIALOG_RESULT_CONFIRMED);
+
+    // Touching outside the panel dismisses it, like B
+    if (!SDL_PointInFRect(&point, &dialog->panel)) return play_result(DIALOG_RESULT_CANCELLED);
+
+    float row_y = layout.items_top;
+    for (int index = 0; index < dialog->content.item_count; index++) {
+        const DialogItem *item = &dialog->content.items[index];
+        float height = get_item_height(item);
+        SDL_FRect row = { dialog->panel.x + PADDING, row_y, dialog->panel.w - PADDING * 2, height };
+        if (item->is_enabled && SDL_PointInFRect(&point, &row)) {
+            dialog->focused_index = index;
+            return play_result(DIALOG_RESULT_CONFIRMED);
+        }
+
+        row_y += height + ITEM_GAP;
+    }
+
+    return DIALOG_RESULT_NONE;
+}
+
+int dialog_get_focused(const Dialog *dialog) {
+    return dialog->focused_index;
+}
+
+void dialog_draw(const Dialog *dialog, Skin *skin, const Theme *theme) {
+    if (!dialog->is_open) return;
+
+    draw_rect(skin->renderer, (SDL_FRect){ 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT }, theme->colors.scrim);
+    draw_rounded_rect(skin, dialog->panel, THEME_RADIUS_PANEL, theme->colors.surface);
+
+    float x = dialog->panel.x + PADDING;
+    float y = dialog->panel.y + PADDING;
+    draw_text(skin->renderer, &dialog->title, x, y, theme->colors.text_primary);
+    y += dialog->title.height + SECTION_GAP;
+
+    if (dialog->content.message != DIALOG_NO_TEXT)
+        draw_text(skin->renderer, &dialog->message, x, y, theme->colors.text_primary);
+
+    DialogLayout layout = compute_layout(dialog);
+    float row_y = layout.items_top;
+    for (int index = 0; index < dialog->content.item_count; index++) {
+        float height = get_item_height(&dialog->content.items[index]);
+        SDL_FRect row = { x, row_y, dialog->panel.w - PADDING * 2, height };
+        draw_item(dialog, skin, theme, index, row);
+        row_y += height + ITEM_GAP;
+    }
+
+    draw_hint(skin, theme, layout.confirm_hint, &dialog->confirm_glyph, &dialog->confirm_label);
+    draw_hint(skin, theme, layout.cancel_hint, &dialog->cancel_glyph, &dialog->cancel_label);
+}

@@ -10,6 +10,7 @@
 
 #define SETTINGS_PATH CONFIG_DIRECTORY "/" SETTINGS_FILE_NAME
 #define FAVORITES_PATH CONFIG_DIRECTORY "/" SETTINGS_FAVORITES_FILE_NAME
+#define HIDDEN_PATH CONFIG_DIRECTORY "/" SETTINGS_HIDDEN_FILE_NAME
 
 /**
  * @brief Stands in for the platform, so that the settings are read and written in the test folder.
@@ -25,6 +26,7 @@ const char *platform_get_config_directory(void) {
 static void remove_files(void) {
     remove(SETTINGS_PATH);
     remove(FAVORITES_PATH);
+    remove(HIDDEN_PATH);
 }
 
 /**
@@ -174,19 +176,87 @@ static void test_favorites_limit(void) {
 }
 
 /**
- * @brief Checks that a reset puts the settings back to their defaults but keeps the favorites.
+ * @brief Hides and shows homebrews, checking that the order of the others is kept and that favorites stay apart.
  */
-static void test_reset_keeps_favorites(void) {
+static void test_toggle_hidden(void) {
+    Settings settings;
+    settings_set_defaults(&settings);
+
+    CHECK(settings_toggle_hidden(&settings, "a.nro"));
+    CHECK(settings_toggle_hidden(&settings, "b.nro"));
+    CHECK(settings_toggle_hidden(&settings, "c.nro"));
+    CHECK(!settings_toggle_hidden(&settings, "b.nro"));
+    CHECK_INT_EQ(settings.hidden_count, 2);
+    CHECK_STR_EQ(settings.hidden[0], "a.nro");
+    CHECK_STR_EQ(settings.hidden[1], "c.nro");
+    CHECK(settings_is_hidden(&settings, "c.nro"));
+    CHECK(!settings_is_hidden(&settings, "b.nro"));
+    CHECK(!settings_is_favorite(&settings, "a.nro"));
+    CHECK(!settings_toggle_hidden(&settings, ""));
+}
+
+/**
+ * @brief Checks that hidden homebrews are saved in their own file and read back.
+ */
+static void test_save_and_load_hidden(void) {
+    remove_files();
+
+    Settings saved;
+    settings_set_defaults(&saved);
+    settings_toggle_favorite(&saved, "sdmc:/switch/both.nro");
+    settings_toggle_hidden(&saved, "sdmc:/switch/both.nro");
+    settings_toggle_hidden(&saved, "sdmc:/switch/hidden.nro");
+    CHECK(settings_save(&saved));
+
+    // The favorites file must not hold the hidden homebrews
+    Settings favorites_only;
+    settings_set_defaults(&favorites_only);
+    remove(HIDDEN_PATH);
+    CHECK(settings_load(&favorites_only));
+    CHECK_INT_EQ(favorites_only.hidden_count, 0);
+    CHECK_INT_EQ(favorites_only.favorite_count, 1);
+
+    CHECK(settings_save(&saved));
+    Settings loaded;
+    settings_set_defaults(&loaded);
+    CHECK(settings_load(&loaded));
+    CHECK(settings_equals(&loaded, &saved));
+    CHECK(settings_is_hidden(&loaded, "sdmc:/switch/hidden.nro"));
+}
+
+/**
+ * @brief Checks that the list of hidden homebrews stops at its limit.
+ */
+static void test_hidden_limit(void) {
+    Settings settings;
+    settings_set_defaults(&settings);
+
+    char path[32];
+    for (int index = 0; index < SETTINGS_MAX_HIDDEN; index++) {
+        snprintf(path, sizeof(path), "%d.nro", index);
+        settings_toggle_hidden(&settings, path);
+    }
+    CHECK_INT_EQ(settings.hidden_count, SETTINGS_MAX_HIDDEN);
+    CHECK(!settings_toggle_hidden(&settings, "one too many.nro"));
+    CHECK_INT_EQ(settings.hidden_count, SETTINGS_MAX_HIDDEN);
+}
+
+/**
+ * @brief Checks that a reset puts the settings back to their defaults but keeps the favorite and hidden homebrews.
+ */
+static void test_reset_keeps_homebrews(void) {
     Settings settings;
     settings_set_defaults(&settings);
     settings.theme = THEME_MODE_OLED;
     settings.screen_off_delay = 10;
     settings_toggle_favorite(&settings, "kept.nro");
-    settings_reset_keeping_favorites(&settings);
+    settings_toggle_hidden(&settings, "hidden.nro");
+    settings_reset_keeping_homebrews(&settings);
 
     Settings expected;
     settings_set_defaults(&expected);
     settings_toggle_favorite(&expected, "kept.nro");
+    settings_toggle_hidden(&expected, "hidden.nro");
     CHECK(settings_equals(&settings, &expected));
 }
 
@@ -197,7 +267,10 @@ int main(void) {
     test_load_old_favorites();
     test_toggle_favorites();
     test_favorites_limit();
-    test_reset_keeps_favorites();
+    test_toggle_hidden();
+    test_save_and_load_hidden();
+    test_hidden_limit();
+    test_reset_keeps_homebrews();
     remove_files();
     return TEST_RESULT();
 }

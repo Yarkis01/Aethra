@@ -339,7 +339,7 @@ static void handle_dialog_result(SettingsTab *tab, TabContext *context, DialogRe
             context->settings->language = (SettingsLanguage)dialog_get_focused(&tab->dialog);
         } else {
             LOG_INFO("Settings reset to their default values");
-            settings_reset_keeping_favorites(context->settings);
+            settings_reset_keeping_homebrews(context->settings);
             tab->focused_row = SETTINGS_ROW_THEME;
         }
     }

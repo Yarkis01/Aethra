@@ -72,6 +72,11 @@ static const IconSource SOURCES[ICON_COUNT] = {
         24, 24, 1.8f,
         "<rect x='3' y='4' width='18' height='16' rx='2'/><circle cx='9' cy='10' r='1.8'/><path d='m4 18 5-5 4 4 3-3 4 4'/>",
     },
+    [ICON_EYE] = { 24, 24, 2.0f, "<path d='M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'/><circle cx='12' cy='12' r='3'/>" },
+    [ICON_EYE_OFF] = {
+        24, 24, 2.0f,
+        "<path d='M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'/><circle cx='12' cy='12' r='3'/><path d='m3 3 18 18'/>",
+    },
     [ICON_REBOOT_HEKATE] = {
         24, 24, 2.0f,
         "<rect x='3' y='4' width='18' height='14' rx='2'/><path d='M8 21h8M9 9l3 3-3 3M13 15h3'/>",

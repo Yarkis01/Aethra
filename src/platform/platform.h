@@ -287,12 +287,6 @@ typedef struct {
 bool platform_install_forwarder(const ForwarderRequest *request);
 
 /**
- * @brief Checks whether the system shows a startup logo over Aethra, as when Aethra starts from its forwarder.
- * @return true while starting under a logo.
- */
-bool platform_has_startup_logo(void);
-
-/**
  * @brief Shows the keyboard of the console to type a text, and waits for the user.
  * @param guide Text shown in the empty field, describing what to type.
  * @param initial Text the field starts with.

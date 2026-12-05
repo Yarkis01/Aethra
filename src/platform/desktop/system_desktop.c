@@ -93,11 +93,6 @@ bool platform_install_forwarder(const ForwarderRequest *request) {
     return request->icon != NULL && request->nacp != NULL;
 }
 
-bool platform_has_startup_logo(void) {
-    // The simulator has no startup logo: a run can pretend it has one, to see the screen it leaves
-    return getenv("AETHRA_STARTUP_LOGO") != NULL;
-}
-
 bool platform_show_keyboard(const char *guide, const char *initial, char *out, size_t length) {
     // The simulator has no keyboard applet: a scripted run types the text given here
     const char *text = getenv("AETHRA_KEYBOARD_TEXT");

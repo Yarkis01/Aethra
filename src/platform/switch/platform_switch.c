@@ -310,28 +310,8 @@ void platform_poll_input(PlatformInput *input) {
     input->held_actions = get_controller_actions(&input->controller);
 }
 
-// Started from a forwarder, Aethra runs as an application and the system shows the startup logo until Aethra says
-// it runs. libnx says it as soon as the applet service opens, long before the first frame: Aethra says it itself.
-bool __nx_applet_auto_notifyrunning = false;
-
-/**
- * @brief Tells the system that Aethra runs, once its first frame is on screen, so that the startup logo goes away.
- */
-static void notify_running_once(void) {
-    static bool s_is_notified = false;
-    if (s_is_notified) return;
-
-    s_is_notified = true;
-    appletNotifyRunning(NULL);
-}
-
-bool platform_has_startup_logo(void) {
-    return appletGetAppletType() == AppletType_Application;
-}
-
 void platform_present(PlatformContext *context) {
     SDL_RenderPresent(context->renderer);
-    notify_running_once();
 }
 
 TTF_Font *platform_open_font(int point_size, bool is_bold) {

@@ -9,6 +9,9 @@
 #define FORWARDER_NRO_PATH_FILE "romfs:/nextNroPath"
 #define FORWARDER_ARGV_FILE "romfs:/nextArgv"
 
+// Aethra: time the startup logo takes to fade out once the application says it runs
+#define STARTUP_LOGO_FADE_NS 1500000000ULL
+
 const char g_noticeText[] =
     "nx-hbloader " VERSION "\0"
     "Do you mean to tell me that you're thinking seriously of building that way, when and if you are an architect?";
@@ -337,6 +340,28 @@ static void NX_NORETURN exitToHomeMenu(void)
     svcExitProcess();
 }
 
+// Aethra: the system shows the startup logo of the forwarder until the application says it runs, then fades it out.
+// A homebrew says it as soon as it starts, so the logo would fade out over its first frames. The loader says it
+// first, when opening the applet service, and waits for the fade on the still black screen before loading the homebrew.
+// An application has a single session with the applet service: the loader closes it before the homebrew opens its own.
+static void hideStartupLogo(void)
+{
+    if (!g_isApplication || R_FAILED(smInitialize()))
+        return;
+
+    __nx_applet_type = AppletType_Application;
+    bool is_open = R_SUCCEEDED(appletInitialize());
+    if (is_open) {
+        // Above 1, libnx closes the session without closing the application
+        __nx_applet_exit_mode = 2;
+        appletExit();
+    }
+    smExit();
+
+    if (is_open)
+        svcSleepThread(STARTUP_LOGO_FADE_NS);
+}
+
 // Aethra: reads a whole text file into a buffer, NUL terminated.
 static bool readTextFile(const char* path, char* buffer, size_t size)
 {
@@ -595,6 +620,7 @@ int main(int argc, char **argv)
     getOwnProcessHandle();
     getCodeMemoryCapability();
     readForwarderTarget();
+    hideStartupLogo();
     loadNro();
 
     diagAbortWithResult(MAKERESULT(Module_HomebrewLoader, 8));

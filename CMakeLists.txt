@@ -1,6 +1,16 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(Aethra VERSION 0.1.0 LANGUAGES C)
+# version.txt is the only place the version is written: release-please bumps it on each release
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/version.txt" AETHRA_VERSION LIMIT_COUNT 1)
+project(Aethra VERSION ${AETHRA_VERSION} LANGUAGES C)
+
+option(AETHRA_WARNINGS_AS_ERRORS "Fail the build on any compiler warning (the CI turns it on)" OFF)
+option(AETHRA_BUILD_TESTS "Build the unit tests, on desktop only" ON)
+
+set(AETHRA_WARNING_FLAGS -Wall -Wextra)
+if(AETHRA_WARNINGS_AS_ERRORS)
+    list(APPEND AETHRA_WARNING_FLAGS -Werror)
+endif()
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -61,7 +71,7 @@ endif()
 
 add_executable(aethra ${COMMON_SOURCES} ${PLATFORM_SOURCES})
 target_include_directories(aethra PRIVATE src)
-target_compile_options(aethra PRIVATE -Wall -Wextra)
+target_compile_options(aethra PRIVATE ${AETHRA_WARNING_FLAGS})
 target_compile_definitions(aethra PRIVATE AETHRA_VERSION="${PROJECT_VERSION}")
 
 if(NINTENDO_SWITCH)
@@ -104,4 +114,9 @@ else()
             VERBATIM
         )
     endif()
+endif()
+
+if(AETHRA_BUILD_TESTS AND NOT NINTENDO_SWITCH)
+    enable_testing()
+    add_subdirectory(tests)
 endif()

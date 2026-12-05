@@ -54,6 +54,11 @@ Result g_lastRet = 0;
 
 void NX_NORETURN nroEntrypointTrampoline(const ConfigEntry* entries, u64 handle, u64 entrypoint);
 
+// Aethra: libnx settings and exit used to leave a forwarder cleanly, see exitToHomeMenu()
+extern u32 __nx_applet_type;
+extern u32 __nx_applet_exit_mode;
+void NX_NORETURN __real_exit(int status);
+
 void __libnx_initheap(void)
 {
     static char g_innerheap[0x10000];
@@ -316,6 +321,22 @@ static void getCodeMemoryCapability(void)
     }
 }
 
+// Aethra: closes the forwarder and goes back to the HOME menu.
+// An application asks the applet service to close it, then waits; ending the process directly makes the system
+// show "the software was closed because an error occurred". libnx does exactly that on exit once the applet
+// service is open, so the loader opens it and exits through libnx.
+static void NX_NORETURN exitToHomeMenu(void)
+{
+    if (g_isApplication) {
+        __nx_applet_type = AppletType_Application;
+        __nx_applet_exit_mode = 1;
+        if (R_SUCCEEDED(smInitialize()) && R_SUCCEEDED(appletInitialize()))
+            __real_exit(0);
+    }
+
+    svcExitProcess();
+}
+
 // Aethra: reads a whole text file into a buffer, NUL terminated.
 static bool readTextFile(const char* path, char* buffer, size_t size)
 {
@@ -395,7 +416,7 @@ void loadNro(void)
         // Aethra: the default NRO quit without asking for another one, so the user wants to leave.
         // Loading it again would trap them in it: go back to the HOME menu instead.
         if (g_isDefaultNroLoaded && g_nextNroPath[0] == '\0')
-            svcExitProcess();
+            exitToHomeMenu();
     }
 
     g_isDefaultNroLoaded = g_nextNroPath[0] == '\0';

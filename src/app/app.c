@@ -16,6 +16,7 @@
 #include "ui/components/footer.h"
 #include "ui/components/header.h"
 #include "ui/components/tab_bar.h"
+#include "ui/draw.h"
 #include "ui/layout.h"
 #include "ui/navigation.h"
 #include "ui/skin.h"
@@ -36,6 +37,11 @@
 #define TRANSITION_DISTANCE 140.0f
 /** Overshoot of the incoming content, 0 for none (1.70158 is the classic "back" easing). */
 #define TRANSITION_OVERSHOOT 1.2f
+
+/** Time the screen stays black after the first frame, while the startup logo of a forwarder fades out. */
+#define STARTUP_COVER_TIME 1.4f
+/** Last part of that time, when the interface fades in. */
+#define STARTUP_FADE_TIME 0.3f
 /** Part of the transition over which the old content fades out. */
 #define TRANSITION_FADE_OUT 0.55f
 /** Part of the transition over which the new content fades in. */
@@ -99,6 +105,8 @@ typedef struct {
     /** Time without any input, in seconds, for the automatic screen off. */
     float idle_time;
     bool is_running;
+    /** Seconds the screen stays black, then fades to the interface, while the startup logo goes away. */
+    float startup_cover_time;
 } App;
 
 /**
@@ -212,6 +220,8 @@ static bool app_init(App *app) {
         logger_shutdown();
         return false;
     }
+
+    if (platform_has_startup_logo()) app->startup_cover_time = STARTUP_COVER_TIME;
 
     settings_set_defaults(&app->settings);
     if (!settings_load(&app->settings)) LOG_INFO("No settings file yet, using the defaults");
@@ -446,6 +456,9 @@ static void app_handle_input(App *app, float delta_time) {
         return;
     }
 
+    // Nothing happens unseen while the screen is still black under the startup logo
+    if (app->startup_cover_time > STARTUP_FADE_TIME) return;
+
     uint32_t actions = navigation_update(&app->navigation, input.held_actions, delta_time);
     if (has_user_input(actions, &input)) {
         app->idle_time = 0.0f;
@@ -475,6 +488,7 @@ static void app_handle_input(App *app, float delta_time) {
  * @param delta_time Time elapsed since the previous frame, in seconds.
  */
 static void app_update(App *app, float delta_time) {
+    if (app->startup_cover_time > 0.0f) app->startup_cover_time -= delta_time;
     theme_update(&app->theme, delta_time);
     header_update(&app->header, &app->skin, delta_time);
     tab_bar_update(&app->tab_bar, delta_time, app->settings.is_animations_enabled);
@@ -606,6 +620,12 @@ static void app_draw(App *app) {
         if (tab == APP_TAB_SETTINGS) settings_tab_draw_dialog(&app->settings_tab, &app->tab_context);
         if (tab == APP_TAB_SYSTEM) system_tab_draw_dialog(&app->system_tab, &app->tab_context);
         if (tab == APP_TAB_HOMEBREW) homebrew_tab_draw_dialog(&app->homebrew_tab, &app->tab_context);
+    }
+
+    // Black under the startup logo, then a short fade to the interface
+    if (app->startup_cover_time > 0.0f) {
+        float opacity = math_clamp(app->startup_cover_time / STARTUP_FADE_TIME, 0.0f, 1.0f);
+        draw_rect(renderer, (SDL_FRect){ 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT }, (SDL_Color){ 0, 0, 0, (Uint8)(opacity * 0xFF) });
     }
 
     platform_present(&app->platform);

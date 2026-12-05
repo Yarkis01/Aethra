@@ -1,60 +1,60 @@
-# Aethra — menu homebrew Nintendo Switch
+# Aethra — Nintendo Switch homebrew menu
 
-## Objectif
+## Goal
 
-Utilitaire homebrew (.nro) pour Switch pucée, conçu de zéro, avec une UX moderne et simple pour centraliser les opérations courantes de gestion de la console. Né d'une frustration envers les menus homebrew existants : leur interface graphique est réussie, mais la navigation est complexe et les fonctions sont enfouies dans les menus. Aethra est une alternative complémentaire, pas un remplaçant.
+Homebrew utility (.nro) for modded Switch consoles, designed from scratch, with a modern and simple UX to bring together the common console management tasks. Born from a frustration with existing homebrew menus: their graphical interface is well made, but navigation is complex and features are buried in menus. Aethra is a complementary alternative, not a replacement.
 
-**Priorité absolue : l'UX.** Fonctions courantes en 2 manipulations maximum, navigation cohérente manette + tactile, pas de sous-menus inutiles.
+**Top priority: the UX.** Common features in 2 steps at most, consistent controller + touch navigation, no needless submenus.
 
-## Fonctionnalités envisagées (par ordre de roadmap)
+## Planned features (in roadmap order)
 
-1. Socle graphique SDL2 + design system (tuiles, thème clair/sombre, animations)
-2. Navigation (manette + tactile)
-3. Accueil + informations système (stockage, batterie, firmware, environnement)
-4. Redémarrage vers Hekate UMS (Erista et Mariko)
+1. SDL2 graphics foundation + design system (tiles, light/dark theme, animations)
+2. Navigation (controller + touch)
+3. Home + system information (storage, battery, firmware, environment)
+4. Reboot to Hekate UMS (Erista and Mariko)
 5. FTP
-6. MTP (fonction essentielle, mais la plus risquée : intégrer `libhaze` plutôt que réécrire le protocole ; vérifier les licences des projets existants avant de reprendre du code)
-7. Gestion des jeux (titres installés, mises à jour, versions requises)
-8. Explorateur de fichiers microSD
-9. Gestion des sauvegardes (export, import, restauration)
+6. MTP (essential feature, but the riskiest: integrate `libhaze` rather than rewrite the protocol; check the licenses of existing projects before reusing code)
+7. Game management (installed titles, updates, required versions)
+8. microSD file explorer
+9. Save management (export, import, restore)
 
 ## Stack
 
-- C17, SDL2 + SDL2_ttf + SDL2_image (pas de SDL2_gfx : arrondis, ombres et dégradés via textures pré-rendues et 9-slice)
+- C17, SDL2 + SDL2_ttf + SDL2_image (no SDL2_gfx: rounded corners, shadows and gradients through pre-rendered textures and 9-slice)
 - libnx, devkitPro (devkitA64), CMake
-- GitHub Actions pour générer les .nro
-- Cible Switch + simulateur PC (les fonctions Switch sont simulées sur desktop)
+- GitHub Actions to build the .nro files
+- Switch target + PC simulator (Switch features are simulated on desktop)
 
-## Architecture (volontairement légère au départ)
+## Architecture (deliberately light at first)
 
 ```
 src/
 ├── app/
-├── features/        (un dossier par fonctionnalité, vides au début)
+├── features/        (one folder per feature, empty at first)
 ├── ui/              (components, layouts, rendering, navigation, theme)
-├── platform/        (switch/ et desktop/ : init, entrées, chemins, système)
+├── platform/        (switch/ and desktop/: init, input, paths, system)
 ├── shared/
 └── main.c
 ```
 
-Séparations obligatoires dès le début : `platform/` (Switch ou desktop) et `ui/`. Pas de couches d'abstraction (ports/interfaces) par fonctionnalité avant d'avoir un deuxième backend réel. Gestion mémoire explicite, KISS/YAGNI.
+Mandatory separations from the start: `platform/` (Switch or desktop) and `ui/`. No abstraction layers (ports/interfaces) per feature before there is a second real backend. Explicit memory management, KISS/YAGNI.
 
-## Environnement (déjà installé, Windows + MSYS2)
+## Environment (already installed, Windows + MSYS2)
 
-- **Shell MSYS** : build Switch. devkitPro installé dans `/opt/devkitpro`, `DEVKITPRO` et le `PATH` (devkitA64/bin, tools/bin) configurés dans `~/.bashrc`. Paquets installés : `switch-dev`, `switch-sdl2`, `switch-sdl2_ttf`, `switch-sdl2_image`, `make`, `cmake`, `git`, `zip`. Le build d'un exemple (.nro) a été validé et testé sur la console.
-- **Shell UCRT64** : build du simulateur PC. Paquets installés : gcc, cmake, ninja, pkgconf, SDL2, SDL2_ttf, SDL2_image.
-- Ne pas mélanger les deux shells (mauvaise toolchain sinon). Builds dans des dossiers séparés : `build-switch/` et `build-pc/`.
-- Projet sur un autre disque que MSYS2 : accessible via `/d/...` dans les deux shells. Pas d'espaces ni d'accents dans le chemin.
+- **MSYS shell**: Switch build. devkitPro installed in `/opt/devkitpro`, `DEVKITPRO` and `PATH` (devkitA64/bin, tools/bin) set in `~/.bashrc`. Installed packages: `switch-dev`, `switch-sdl2`, `switch-sdl2_ttf`, `switch-sdl2_image`, `make`, `cmake`, `git`, `zip`. Building a sample (.nro) was validated and tested on the console.
+- **UCRT64 shell**: PC simulator build. Installed packages: gcc, cmake, ninja, pkgconf, SDL2, SDL2_ttf, SDL2_image.
+- Do not mix the two shells (wrong toolchain otherwise). Builds in separate folders: `build-switch/` and `build-pc/`.
+- Project on a different drive than MSYS2: reachable through `/d/...` in both shells. No spaces or accents in the path.
 
-## Points d'attention
+## Points of attention
 
-- Côté PC, MSYS2 fournit `sdl2-compat` (API SDL2 par-dessus SDL3), alors que la Switch utilise le vrai SDL2 2.28.5. Rendu et événements peuvent légèrement différer : n'utiliser que l'API SDL2 classique, et valider sur la console.
-- Quand lancé depuis un menu homebrew en mode applet, la mémoire disponible est limitée : garder l'application légère.
+- On PC, MSYS2 provides `sdl2-compat` (SDL2 API on top of SDL3), while the Switch uses the real SDL2 2.28.5. Rendering and events may differ slightly: only use the classic SDL2 API, and validate on the console.
+- When launched from a homebrew menu in applet mode, available memory is limited: keep the application light.
 
-## Première étape (à faire)
+## First step (to do)
 
-Créer le squelette : `CMakeLists.txt` unique qui détecte Switch/PC, `src/main.c` avec fenêtre SDL2 et boucle principale, couche `platform/` minimale (desktop + Switch), et une page d'accueil avec une grille de tuiles arrondies (textures pré-rendues), focus animé à la manette et au tactile, thème clair/sombre. Vérifier que le même code compile et tourne sur PC (shell UCRT64) et sur Switch (shell MSYS, `.nro`).
+Create the skeleton: a single `CMakeLists.txt` that detects Switch/PC, `src/main.c` with an SDL2 window and main loop, a minimal `platform/` layer (desktop + Switch), and a home page with a grid of rounded tiles (pre-rendered textures), animated focus with the controller and touch, light/dark theme. Check that the same code builds and runs on PC (UCRT64 shell) and on Switch (MSYS shell, `.nro`).
 
-## Préférences de travail
+## Working preferences
 
-Proposer les changements en discussion avant de modifier des fichiers existants. Être franc quand une idée est mauvaise plutôt que complaisant.
+Propose changes in discussion before modifying existing files. Be frank when an idea is bad rather than accommodating.

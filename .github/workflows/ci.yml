@@ -1,0 +1,65 @@
+# Checks that every pull request builds for the Switch and the simulator, and that the unit tests pass.
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+# A new push to a pull request cancels the run of the previous one
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  switch:
+    name: Switch build
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install CMake
+        run: command -v cmake || (apt-get update && apt-get install -y --no-install-recommends cmake)
+
+      - name: Configure
+        run: >
+          cmake -S . -B build-switch
+          -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/Switch.cmake
+          -DCMAKE_BUILD_TYPE=Release
+          -DAETHRA_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build build-switch --parallel
+
+      # The .nro of each run can be downloaded from its page, to test a branch on the console
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aethra-nro
+          path: build-switch/aethra.nro
+          if-no-files-found: error
+
+  desktop:
+    name: Simulator build and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SDL2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev
+
+      - name: Configure
+        run: cmake -S . -B build-pc -G Ninja -DAETHRA_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build build-pc
+
+      - name: Unit tests
+        run: ctest --test-dir build-pc --output-on-failure

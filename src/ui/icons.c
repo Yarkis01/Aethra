@@ -68,6 +68,10 @@ static const IconSource SOURCES[ICON_COUNT] = {
         "<rect x='3' y='14' width='7' height='7' rx='1.5'/><path d='M17.5 14v7M14 17.5h7'/>",
     },
     [ICON_WARNING] = { 24, 24, 2.0f, "<path d='M12 3 2 20h20z' stroke-linejoin='round'/><path d='M12 10v4M12 17h.01'/>" },
+    [ICON_IMAGE] = {
+        24, 24, 1.8f,
+        "<rect x='3' y='4' width='18' height='16' rx='2'/><circle cx='9' cy='10' r='1.8'/><path d='m4 18 5-5 4 4 3-3 4 4'/>",
+    },
     [ICON_REBOOT_HEKATE] = {
         24, 24, 2.0f,
         "<rect x='3' y='4' width='18' height='14' rx='2'/><path d='M8 21h8M9 9l3 3-3 3M13 15h3'/>",

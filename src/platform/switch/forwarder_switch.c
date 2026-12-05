@@ -249,15 +249,19 @@ static bool push_application_record(uint64_t title_id) {
     return R_SUCCEEDED(result);
 }
 
-bool platform_install_forwarder(const char *nro_path, const uint8_t *nacp, const uint8_t *icon, size_t icon_size) {
+bool platform_install_forwarder(const ForwarderRequest *request) {
     uint8_t header_key[HEADER_KEY_SIZE];
     if (!derive_header_key(header_key)) return false;
 
+    const char *nro_path = request->nro_path;
     ForwarderInput input = {
         .nro_path = nro_path,
-        .nacp = nacp,
-        .icon = icon,
-        .icon_size = icon_size,
+        .nacp = request->nacp,
+        .icon = request->icon,
+        .icon_size = request->icon_size,
+        .name = request->name,
+        .arguments = request->arguments,
+        .is_user_selected_at_launch = request->is_user_selected_at_launch,
         .loader_nso = loader_nso,
         .loader_nso_size = loader_nso_size,
         .loader_npdm = loader_npdm,

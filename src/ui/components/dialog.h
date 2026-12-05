@@ -57,6 +57,9 @@ typedef struct {
     SDL_Texture *header_image;
     /** Hides the B hint, for a dialog that only informs. B still closes it. */
     bool is_cancel_hidden;
+    /** Shows a Y hint with this label, between A and B, when is_quick_shown is set. */
+    StringId quick_label;
+    bool is_quick_shown;
 } DialogContent;
 
 /**
@@ -66,7 +69,9 @@ typedef enum {
     DIALOG_RESULT_NONE,
     /** A was pressed: on a list, dialog_get_focused() gives the chosen item. */
     DIALOG_RESULT_CONFIRMED,
-    DIALOG_RESULT_CANCELLED
+    DIALOG_RESULT_CANCELLED,
+    /** Y was pressed, on a dialog that shows a Y hint. */
+    DIALOG_RESULT_QUICK
 } DialogResult;
 
 /**
@@ -91,6 +96,8 @@ typedef struct {
     DialogItemTexts item_texts[DIALOG_MAX_ITEMS];
     TextTexture confirm_glyph;
     TextTexture cancel_glyph;
+    TextTexture quick_glyph;
+    TextTexture quick_label;
     TextTexture confirm_label;
     TextTexture cancel_label;
     /** Rectangle of the panel, computed when the texts are rendered. */

@@ -33,7 +33,9 @@ set(COMMON_SOURCES
     src/features/forwarder/pfs0.c
     src/features/forwarder/romfs.c
     src/features/forwarder/title_files.c
+    src/features/homebrew/forwarder_page.c
     src/features/homebrew/homebrew_library.c
+    src/features/homebrew/icon_picker.c
     src/features/homebrew/homebrew_tab.c
     src/features/settings/settings_tab.c
     src/features/system/system_tab.c

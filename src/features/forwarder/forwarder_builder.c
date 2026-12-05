@@ -50,7 +50,8 @@ static bool build_program(const ForwarderInput *input, Forwarder *forwarder) {
 
     // The loader reads the arguments as a command line whose first word is the path
     char arguments[ARGUMENTS_LENGTH];
-    snprintf(arguments, sizeof(arguments), "\"%s\"", input->nro_path);
+    bool has_arguments = input->arguments != NULL && input->arguments[0] != '\0';
+    snprintf(arguments, sizeof(arguments), "\"%s\"%s%s", input->nro_path, has_arguments ? " " : "", has_arguments ? input->arguments : "");
 
     const ArchiveFile exefs_files[] = {
         { "main", input->loader_nso, input->loader_nso_size },
@@ -94,7 +95,7 @@ static bool build_control(const ForwarderInput *input, Forwarder *forwarder) {
     if (nacp == NULL) return false;
 
     memcpy(nacp, input->nacp, NACP_SIZE);
-    nacp_prepare_for_forwarder(nacp, forwarder->title_id);
+    nacp_prepare_for_forwarder(nacp, forwarder->title_id, input->name, input->is_user_selected_at_launch);
 
     const ArchiveFile files[] = {
         { "control.nacp", nacp, NACP_SIZE },

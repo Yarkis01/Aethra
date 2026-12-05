@@ -81,10 +81,26 @@ bool platform_launch_homebrew(const char *path) {
     return true;
 }
 
-bool platform_install_forwarder(const char *nro_path, const uint8_t *nacp, const uint8_t *icon, size_t icon_size) {
-    (void)nacp;
-    LOG_INFO("Simulated forwarder install of %s (icon of %u bytes)", nro_path, (unsigned)icon_size);
-    return icon != NULL;
+bool platform_install_forwarder(const ForwarderRequest *request) {
+    LOG_INFO(
+        "Simulated forwarder install of %s: name \"%s\", arguments \"%s\", user %s, icon of %u bytes",
+        request->nro_path,
+        request->name != NULL ? request->name : "",
+        request->arguments != NULL ? request->arguments : "",
+        request->is_user_selected_at_launch ? "chosen" : "not chosen",
+        (unsigned)request->icon_size
+    );
+    return request->icon != NULL && request->nacp != NULL;
+}
+
+bool platform_show_keyboard(const char *guide, const char *initial, char *out, size_t length) {
+    // The simulator has no keyboard applet: a scripted run types the text given here
+    const char *text = getenv("AETHRA_KEYBOARD_TEXT");
+    LOG_INFO("Simulated keyboard \"%s\" from \"%s\"", guide, initial);
+    if (text == NULL) return false;
+
+    snprintf(out, length, "%s", text);
+    return true;
 }
 
 bool platform_open_system_sounds(char *path, size_t length) {

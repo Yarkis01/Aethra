@@ -7,7 +7,9 @@
 #include <SDL.h>
 
 #include "app/tab_context.h"
+#include "features/homebrew/forwarder_page.h"
 #include "features/homebrew/homebrew_library.h"
+#include "features/homebrew/icon_picker.h"
 #include "ui/components/dialog.h"
 #include "ui/components/footer.h"
 #include "ui/text_texture.h"
@@ -79,6 +81,10 @@ typedef struct {
     /** Options of the focused homebrew, opened with X. */
     Dialog menu;
     HomebrewDialogKind dialog_kind;
+    /** Customization of a forwarder, shown in place of the grid while it is open. */
+    ForwarderPage forwarder_page;
+    /** Choice of the forwarder icon, shown in place of the customization page while it is open. */
+    IconPicker icon_picker;
 
     TextTexture favorites_title;
     TextTexture favorites_count;
@@ -142,6 +148,13 @@ TabRequest homebrew_tab_handle_tap(HomebrewTab *tab, TabContext *context, float 
  * @return true while the menu is open.
  */
 bool homebrew_tab_is_modal(const HomebrewTab *tab);
+
+/**
+ * @brief Checks whether the tab shows a page of its own in place of the grid, which hides the tab bar.
+ * @param tab Tab.
+ * @return true while a page is open.
+ */
+bool homebrew_tab_has_page(const HomebrewTab *tab);
 
 /**
  * @brief Gets the buttons to list in the footer.

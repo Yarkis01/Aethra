@@ -311,7 +311,7 @@ static void test_nacp(void) {
     byte_write_u64(nacp + 0x3080, 0x100000);
     nacp[0x3025] = 1;
 
-    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID);
+    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID, NULL, false);
     CHECK_STR_EQ((const char *)nacp, "Mon jeu");
     CHECK_STR_EQ((const char *)nacp + NACP_NAME_LENGTH, "Moi");
     CHECK_INT_EQ(byte_read_u32(nacp + 0x302C), 1);
@@ -320,6 +320,29 @@ static void test_nacp(void) {
     CHECK_INT_EQ(byte_read_u64(nacp + 0x3038), NRO_TITLE_ID);
     CHECK_INT_EQ(byte_read_u64(nacp + 0x3078), NRO_TITLE_ID);
     CHECK_INT_EQ(byte_read_u64(nacp + 0x3080), 0);
+    free(nacp);
+}
+
+/**
+ * @brief Checks the name and user choices of a customized forwarder, and that a long name is cut.
+ */
+static void test_nacp_customized(void) {
+    uint8_t *nacp = calloc(1, NACP_SIZE);
+    strcpy((char *)nacp, "Original");
+    strcpy((char *)nacp + NACP_NAME_LENGTH, "Auteur");
+
+    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID, "Mon raccourci", true);
+    CHECK_STR_EQ((const char *)nacp, "Mon raccourci");
+    CHECK_STR_EQ((const char *)nacp + NACP_NAME_LENGTH, "Auteur");
+    CHECK_INT_EQ(nacp[0x3025], 1);
+
+    char long_name[NACP_NAME_LENGTH + 50];
+    memset(long_name, 'n', sizeof(long_name) - 1);
+    long_name[sizeof(long_name) - 1] = '\0';
+    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID, long_name, false);
+    CHECK_INT_EQ(strlen((const char *)nacp), NACP_NAME_LENGTH - 1);
+    CHECK_STR_EQ((const char *)nacp + NACP_NAME_LENGTH, "Auteur");
+    CHECK_INT_EQ(nacp[0x3025], 0);
     free(nacp);
 }
 
@@ -431,6 +454,54 @@ static void test_forwarder(void) {
 }
 
 /**
+ * @brief Builds a customized forwarder and checks its arguments, name and user selection.
+ */
+static void test_forwarder_customized(void) {
+    uint8_t npdm[0x400];
+    make_npdm(npdm);
+    uint8_t *nacp = calloc(1, NACP_SIZE);
+    strcpy((char *)nacp, "Aethra");
+    static const uint8_t ICON[] = { 0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6 };
+    static const uint8_t LOADER[] = { 'N', 'S', 'O', '0' };
+
+    ForwarderInput input = {
+        .nro_path = NRO_PATH,
+        .nacp = nacp,
+        .icon = ICON,
+        .icon_size = sizeof(ICON),
+        .name = "Mon menu",
+        .arguments = "--theme oled",
+        .is_user_selected_at_launch = true,
+        .loader_nso = LOADER,
+        .loader_nso_size = sizeof(LOADER),
+        .loader_npdm = npdm,
+        .loader_npdm_size = sizeof(npdm),
+        .encrypt_header = xor_header,
+    };
+    Forwarder forwarder;
+    CHECK(forwarder_build(&input, &forwarder));
+    // The title only depends on the path: customizing again replaces the same forwarder
+    CHECK_INT_EQ(forwarder.title_id, NRO_TITLE_ID);
+
+    uint64_t size = 0;
+    uint8_t *program = decrypt_copy(&forwarder.ncas[FORWARDER_NCA_PROGRAM]);
+    const uint8_t *romfs = check_nca(program, forwarder.ncas[FORWARDER_NCA_PROGRAM].size, NCA_CONTENT_PROGRAM, 1);
+    const uint8_t *file = find_romfs_file(romfs, "nextArgv", &size);
+    const char *expected = "\"" NRO_PATH "\" --theme oled";
+    CHECK(file != NULL && size == strlen(expected) && memcmp(file, expected, size) == 0);
+
+    uint8_t *control = decrypt_copy(&forwarder.ncas[FORWARDER_NCA_CONTROL]);
+    romfs = check_nca(control, forwarder.ncas[FORWARDER_NCA_CONTROL].size, NCA_CONTENT_CONTROL, 0);
+    file = find_romfs_file(romfs, "control.nacp", &size);
+    CHECK(file != NULL && strcmp((const char *)file, "Mon menu") == 0 && file[0x3025] == 1);
+
+    free(program);
+    free(control);
+    forwarder_free(&forwarder);
+    free(nacp);
+}
+
+/**
  * @brief Checks that a forwarder without a path or an icon is refused.
  */
 static void test_forwarder_refuses_bad_input(void) {
@@ -466,6 +537,8 @@ int main(void) {
     test_nca();
     test_npdm();
     test_nacp();
+    test_nacp_customized();
+    test_forwarder_customized();
     test_forwarder();
     test_forwarder_refuses_bad_input();
     return TEST_RESULT();

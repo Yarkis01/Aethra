@@ -35,6 +35,10 @@
 #define NACP_SAVE_SIZES_MAX 0x3148
 #define NACP_SAVE_SIZES_MAX_LENGTH 0x42
 
+/** Values of the startup user account: none, or the user selector of the console. */
+#define STARTUP_USER_ACCOUNT_NONE 0
+#define STARTUP_USER_ACCOUNT_REQUIRED 1
+
 /** The title shows no startup logo by itself. */
 #define LOGO_HANDLING_MANUAL 1
 
@@ -120,11 +124,18 @@ static void fill_american_english_entry(uint8_t *nacp) {
     }
 }
 
-void nacp_prepare_for_forwarder(uint8_t *nacp, uint64_t application_id) {
+void nacp_prepare_for_forwarder(uint8_t *nacp, uint64_t application_id, const char *name, bool is_user_selected_at_launch) {
     fill_american_english_entry(nacp);
     byte_write_u32(nacp + NACP_SUPPORTED_LANGUAGE_FLAG, 1u << LANGUAGE_AMERICAN_ENGLISH);
 
-    nacp[NACP_STARTUP_USER_ACCOUNT] = 0;
+    // A name too long for the field is cut, always ending with its terminator
+    if (name != NULL && name[0] != '\0') {
+        char *english_name = (char *)nacp + LANGUAGE_AMERICAN_ENGLISH * NACP_LANGUAGE_ENTRY_SIZE;
+        memset(english_name, 0, NACP_NAME_LENGTH);
+        strncpy(english_name, name, NACP_NAME_LENGTH - 1);
+    }
+
+    nacp[NACP_STARTUP_USER_ACCOUNT] = is_user_selected_at_launch ? STARTUP_USER_ACCOUNT_REQUIRED : STARTUP_USER_ACCOUNT_NONE;
     nacp[NACP_LOGO_HANDLING] = LOGO_HANDLING_MANUAL;
     byte_write_u64(nacp + NACP_PRESENCE_GROUP_ID, application_id);
     byte_write_u64(nacp + NACP_SAVE_DATA_OWNER_ID, application_id);

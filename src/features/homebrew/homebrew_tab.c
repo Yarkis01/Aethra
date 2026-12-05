@@ -427,6 +427,8 @@ static void open_forwarder_confirmation(HomebrewTab *tab, TabContext *context) {
         .cancel_label = STR_DIALOG_CANCEL,
         .width = CONFIRM_WIDTH,
         .header_image = tile->icon,
+        .quick_label = STR_HINT_CUSTOMIZE,
+        .is_quick_shown = true,
     };
     snprintf(content.custom_title, sizeof(content.custom_title), i18n_get(STR_FORWARDER_CONFIRM_TITLE), app->name);
     snprintf(content.custom_message, sizeof(content.custom_message), i18n_get(STR_FORWARDER_CONFIRM_MESSAGE), app->name);
@@ -469,16 +471,33 @@ static void install_focused_forwarder(HomebrewTab *tab, TabContext *context) {
     uint8_t *icon = homebrew_library_read_part(app, app->icon_offset, app->icon_size);
     uint8_t *nacp = homebrew_library_read_part(app, app->nacp_offset, NACP_SIZE);
     LOG_INFO("Installing a forwarder of %s", app->display_path);
-    bool is_installed = icon != NULL && nacp != NULL && platform_install_forwarder(app->display_path, nacp, icon, app->icon_size);
+
+    // The settings of the customization page, when the install comes from it
+    const ForwarderPage *page = &tab->forwarder_page;
+    bool has_custom_icon = page->is_open && page->custom_icon != NULL;
+    ForwarderRequest request = {
+        .nro_path = app->display_path,
+        .nacp = nacp,
+        .icon = has_custom_icon ? page->custom_icon : icon,
+        .icon_size = has_custom_icon ? page->custom_icon_size : app->icon_size,
+        .name = page->is_open ? page->name : NULL,
+        .arguments = page->is_open ? page->arguments : NULL,
+        .is_user_selected_at_launch = page->is_open && page->is_user_selected_at_launch,
+    };
+    bool is_installed = icon != NULL && nacp != NULL && platform_install_forwarder(&request);
     free(icon);
     free(nacp);
 
+    const char *name = page->is_open ? page->name : app->name;
     char message[DIALOG_TEXT_LENGTH];
-    snprintf(message, sizeof(message), i18n_get(is_installed ? STR_FORWARDER_DONE_MESSAGE : STR_FORWARDER_FAILED_MESSAGE), app->name);
+    snprintf(message, sizeof(message), i18n_get(is_installed ? STR_FORWARDER_DONE_MESSAGE : STR_FORWARDER_FAILED_MESSAGE), name);
     if (!is_installed) {
         LOG_ERROR("The forwarder of %s was not installed", app->display_path);
         sound_play(SOUND_EFFECT_ERROR);
     }
+
+    // Once installed, the customization is done: the result shows over the grid
+    if (is_installed) forwarder_page_close(&tab->forwarder_page);
 
     open_information(tab, context, is_installed ? STR_FORWARDER_DONE_TITLE : STR_FORWARDER_FAILED_TITLE, message, STR_DIALOG_OK);
 }
@@ -560,6 +579,12 @@ static TabRequest handle_menu_result(HomebrewTab *tab, TabContext *context, Dial
     MenuChoice choice = (MenuChoice)dialog_get_focused(&tab->menu);
     HomebrewDialogKind kind = tab->dialog_kind;
     dialog_close(&tab->menu);
+    if (result == DIALOG_RESULT_QUICK && kind == HOMEBREW_DIALOG_FORWARDER_CONFIRM) {
+        const HomebrewTile *tile = &tab->tiles[tab->focused_index];
+        forwarder_page_open(&tab->forwarder_page, context->skin, get_app(tab, tile));
+        return TAB_REQUEST_NONE;
+    }
+
     if (result != DIALOG_RESULT_CONFIRMED || kind == HOMEBREW_DIALOG_INFORMATION) return TAB_REQUEST_NONE;
 
     if (kind == HOMEBREW_DIALOG_FORWARDER_CONFIRM) {
@@ -728,6 +753,8 @@ void homebrew_tab_init(HomebrewTab *tab, TabContext *context) {
 
 void homebrew_tab_destroy(HomebrewTab *tab) {
     dialog_close(&tab->menu);
+    icon_picker_close(&tab->icon_picker);
+    forwarder_page_close(&tab->forwarder_page);
     for (int index = 0; index < tab->tile_count; index++) {
         HomebrewTile *tile = &tab->tiles[index];
         if (tile->icon != NULL) SDL_DestroyTexture(tile->icon);
@@ -768,9 +795,13 @@ void homebrew_tab_refresh_texts(HomebrewTab *tab, TabContext *context) {
     render_headers(tab, skin);
     render_details(tab, skin);
     dialog_refresh_texts(&tab->menu, skin);
+    forwarder_page_refresh_texts(&tab->forwarder_page, skin);
+    icon_picker_refresh_texts(&tab->icon_picker, skin);
 }
 
 void homebrew_tab_update(HomebrewTab *tab, TabContext *context, float delta_time) {
+    if (tab->icon_picker.is_open) icon_picker_update(&tab->icon_picker, context->skin, delta_time, context->settings->is_animations_enabled);
+
     // Icons load a few at a time, in grid order, so that the first ones show up at once
     for (int loaded = 0; loaded < ICONS_PER_FRAME && tab->next_icon_index < tab->tile_count; tab->next_icon_index++) {
         HomebrewTile *tile = &tab->tiles[tab->next_icon_index];
@@ -808,8 +839,54 @@ void homebrew_tab_update(HomebrewTab *tab, TabContext *context, float delta_time
     tab->scroll = math_lerp(tab->scroll, tab->scroll_target, math_smooth_factor(SCROLL_SPEED, delta_time));
 }
 
+/**
+ * @brief Runs what the customization page asks for.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @param request Request of the page.
+ */
+static void handle_page_request(HomebrewTab *tab, TabContext *context, ForwarderPageRequest request) {
+    if (request == FORWARDER_PAGE_REQUEST_BACK) forwarder_page_close(&tab->forwarder_page);
+    if (request == FORWARDER_PAGE_REQUEST_INSTALL) install_focused_forwarder(tab, context);
+    if (request == FORWARDER_PAGE_REQUEST_CHOOSE_ICON) {
+        const ForwarderPage *page = &tab->forwarder_page;
+        icon_picker_open(&tab->icon_picker, context->skin, page->app->name, page->original_icon);
+    }
+}
+
+/**
+ * @brief Runs what the icon picker asks for: back to the customization page, with the chosen icon if any.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @param request Request of the picker.
+ */
+static void handle_picker_request(HomebrewTab *tab, TabContext *context, IconPickerRequest request) {
+    if (request == ICON_PICKER_REQUEST_NONE) return;
+
+    IconPicker *picker = &tab->icon_picker;
+    if (request == ICON_PICKER_REQUEST_CHOOSE) {
+        const char *name = icon_picker_get_chosen_name(picker);
+        if (!forwarder_page_set_icon(&tab->forwarder_page, context->skin, icon_picker_get_chosen_path(picker), name)) {
+            // The picture cannot be used: stay in the picker to choose another one
+            LOG_WARN("The picture %s cannot be used as an icon", name);
+            sound_play(SOUND_EFFECT_ERROR);
+            return;
+        }
+    }
+
+    icon_picker_close(picker);
+}
+
 TabRequest homebrew_tab_handle_actions(HomebrewTab *tab, TabContext *context, uint32_t actions) {
     if (tab->menu.is_open) return handle_menu_result(tab, context, dialog_handle_actions(&tab->menu, actions));
+    if (tab->icon_picker.is_open) {
+        handle_picker_request(tab, context, icon_picker_handle_actions(&tab->icon_picker, actions));
+        return TAB_REQUEST_NONE;
+    }
+    if (tab->forwarder_page.is_open) {
+        handle_page_request(tab, context, forwarder_page_handle_actions(&tab->forwarder_page, context->skin, actions));
+        return TAB_REQUEST_NONE;
+    }
 
     if (tab->tile_count == 0) return TAB_REQUEST_NONE;
 
@@ -827,6 +904,14 @@ TabRequest homebrew_tab_handle_actions(HomebrewTab *tab, TabContext *context, ui
 
 TabRequest homebrew_tab_handle_tap(HomebrewTab *tab, TabContext *context, float x, float y) {
     if (tab->menu.is_open) return handle_menu_result(tab, context, dialog_handle_tap(&tab->menu, x, y));
+    if (tab->icon_picker.is_open) {
+        handle_picker_request(tab, context, icon_picker_handle_tap(&tab->icon_picker, x, y));
+        return TAB_REQUEST_NONE;
+    }
+    if (tab->forwarder_page.is_open) {
+        handle_page_request(tab, context, forwarder_page_handle_tap(&tab->forwarder_page, context->skin, x, y));
+        return TAB_REQUEST_NONE;
+    }
 
     if (tab->tile_count == 0 || y < LAYOUT_CONTENT_TOP || y > LAYOUT_CONTENT_TOP + GRID_AREA_HEIGHT) return TAB_REQUEST_NONE;
 
@@ -854,7 +939,13 @@ bool homebrew_tab_is_modal(const HomebrewTab *tab) {
     return tab->menu.is_open;
 }
 
+bool homebrew_tab_has_page(const HomebrewTab *tab) {
+    return tab->forwarder_page.is_open || tab->icon_picker.is_open;
+}
+
 FooterLabels homebrew_tab_get_footer_labels(const HomebrewTab *tab) {
+    if (tab->icon_picker.is_open) return icon_picker_get_footer_labels();
+    if (tab->forwarder_page.is_open) return forwarder_page_get_footer_labels();
     if (tab->tile_count == 0) return (FooterLabels){ FOOTER_NO_LABEL, FOOTER_NO_LABEL, FOOTER_NO_LABEL, FOOTER_NO_LABEL };
 
     bool is_favorite = tab->tiles[tab->focused_index].is_favorite;
@@ -865,6 +956,14 @@ FooterLabels homebrew_tab_get_footer_labels(const HomebrewTab *tab) {
 void homebrew_tab_draw(const HomebrewTab *tab, TabContext *context) {
     Skin *skin = context->skin;
     const Theme *theme = context->theme;
+    if (tab->icon_picker.is_open) {
+        icon_picker_draw(&tab->icon_picker, skin, theme);
+        return;
+    }
+    if (tab->forwarder_page.is_open) {
+        forwarder_page_draw(&tab->forwarder_page, skin, theme);
+        return;
+    }
     if (tab->tile_count == 0) {
         draw_empty_state(tab, skin, theme);
         return;

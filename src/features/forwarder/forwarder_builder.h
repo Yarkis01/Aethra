@@ -36,9 +36,15 @@ typedef struct {
     const char *nro_path;
     /** NACP of the homebrew, NACP_SIZE bytes. */
     const uint8_t *nacp;
-    /** JPEG icon of the homebrew. */
+    /** JPEG icon shown on the HOME menu: the one of the homebrew, or one the user chose. */
     const uint8_t *icon;
     size_t icon_size;
+    /** Name shown on the HOME menu, NULL or empty to keep the one of the homebrew. */
+    const char *name;
+    /** Arguments given to the homebrew after its path, NULL or empty for none. */
+    const char *arguments;
+    /** Shows the user selector of the console when the forwarder starts, for homebrews that work on one user. */
+    bool is_user_selected_at_launch;
     /** Program and access rights of the loader, embedded in Aethra. */
     const uint8_t *loader_nso;
     size_t loader_nso_size;

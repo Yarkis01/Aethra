@@ -47,6 +47,7 @@ typedef struct {
     float items_top;
     SDL_FRect warning;
     SDL_FRect confirm_hint;
+    SDL_FRect quick_hint;
     SDL_FRect cancel_hint;
 } DialogLayout;
 
@@ -122,7 +123,10 @@ static DialogLayout compute_layout(const Dialog *dialog) {
     float cancel_width = dialog->content.is_cancel_hidden ? 0.0f : get_hint_width(&dialog->cancel_label);
     float confirm_width = get_hint_width(&dialog->confirm_label);
     layout.cancel_hint = (SDL_FRect){ right - cancel_width, hints_top, cancel_width, HINT_GLYPH_SIZE };
-    float confirm_right = dialog->content.is_cancel_hidden ? right : layout.cancel_hint.x - HINT_GAP;
+    float quick_right = dialog->content.is_cancel_hidden ? right : layout.cancel_hint.x - HINT_GAP;
+    float quick_width = dialog->content.is_quick_shown ? get_hint_width(&dialog->quick_label) : 0.0f;
+    layout.quick_hint = (SDL_FRect){ quick_right - quick_width, hints_top, quick_width, HINT_GLYPH_SIZE };
+    float confirm_right = dialog->content.is_quick_shown ? layout.quick_hint.x - HINT_GAP : quick_right;
     layout.confirm_hint = (SDL_FRect){ confirm_right - confirm_width, hints_top, confirm_width, HINT_GLYPH_SIZE };
     return layout;
 }
@@ -178,6 +182,13 @@ static void render_texts(Dialog *dialog, Skin *skin) {
     text_texture_destroy(&dialog->cancel_label);
     if (!content->is_cancel_hidden) text_texture_set(&dialog->cancel_label, renderer, label_font, i18n_get(content->cancel_label), 0);
 
+    text_texture_destroy(&dialog->quick_glyph);
+    text_texture_destroy(&dialog->quick_label);
+    if (content->is_quick_shown) {
+        text_texture_set(&dialog->quick_glyph, renderer, glyph_font, "Y", 0);
+        text_texture_set(&dialog->quick_label, renderer, label_font, i18n_get(content->quick_label), 0);
+    }
+
     float height = PADDING + get_header_height(dialog) + SECTION_GAP + HINT_GLYPH_SIZE + PADDING;
     if (has_message(dialog)) height += dialog->message.height + SECTION_GAP;
     if (content->warning[0] != '\0') height += get_warning_height(dialog) + SECTION_GAP;
@@ -216,7 +227,7 @@ static void move_focus(Dialog *dialog, int step) {
  * @return The same result, so that it can be returned at once.
  */
 static DialogResult play_result(DialogResult result) {
-    if (result == DIALOG_RESULT_CONFIRMED) sound_play(SOUND_EFFECT_CONFIRM);
+    if (result == DIALOG_RESULT_CONFIRMED || result == DIALOG_RESULT_QUICK) sound_play(SOUND_EFFECT_CONFIRM);
     if (result == DIALOG_RESULT_CANCELLED) sound_play(SOUND_EFFECT_BACK);
     return result;
 }
@@ -347,6 +358,8 @@ void dialog_close(Dialog *dialog) {
     text_texture_destroy(&dialog->cancel_glyph);
     text_texture_destroy(&dialog->confirm_label);
     text_texture_destroy(&dialog->cancel_label);
+    text_texture_destroy(&dialog->quick_glyph);
+    text_texture_destroy(&dialog->quick_label);
     dialog->is_open = false;
 }
 
@@ -357,6 +370,7 @@ void dialog_refresh_texts(Dialog *dialog, Skin *skin) {
 DialogResult dialog_handle_actions(Dialog *dialog, uint32_t actions) {
     if (actions & (1u << ACTION_BACK)) return play_result(DIALOG_RESULT_CANCELLED);
     if (actions & (1u << ACTION_CONFIRM)) return play_result(DIALOG_RESULT_CONFIRMED);
+    if (dialog->content.is_quick_shown && (actions & (1u << ACTION_QUICK))) return play_result(DIALOG_RESULT_QUICK);
 
     if (actions & (1u << ACTION_UP)) move_focus(dialog, -1);
     if (actions & (1u << ACTION_DOWN)) move_focus(dialog, 1);
@@ -374,7 +388,11 @@ DialogResult dialog_handle_tap(Dialog *dialog, float x, float y) {
     confirm.h += HINT_TOUCH_PADDING * 2;
     cancel.y -= HINT_TOUCH_PADDING;
     cancel.h += HINT_TOUCH_PADDING * 2;
+    SDL_FRect quick = layout.quick_hint;
+    quick.y -= HINT_TOUCH_PADDING;
+    quick.h += HINT_TOUCH_PADDING * 2;
     if (!dialog->content.is_cancel_hidden && SDL_PointInFRect(&point, &cancel)) return play_result(DIALOG_RESULT_CANCELLED);
+    if (dialog->content.is_quick_shown && SDL_PointInFRect(&point, &quick)) return play_result(DIALOG_RESULT_QUICK);
     if (SDL_PointInFRect(&point, &confirm)) return play_result(DIALOG_RESULT_CONFIRMED);
 
     // Touching outside the panel dismisses it, like B
@@ -422,5 +440,6 @@ void dialog_draw(const Dialog *dialog, Skin *skin, const Theme *theme) {
     }
 
     draw_hint(skin, theme, layout.confirm_hint, &dialog->confirm_glyph, &dialog->confirm_label);
+    if (dialog->content.is_quick_shown) draw_hint(skin, theme, layout.quick_hint, &dialog->quick_glyph, &dialog->quick_label);
     if (!dialog->content.is_cancel_hidden) draw_hint(skin, theme, layout.cancel_hint, &dialog->cancel_glyph, &dialog->cancel_label);
 }

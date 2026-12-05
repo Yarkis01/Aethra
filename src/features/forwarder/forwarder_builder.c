@@ -11,6 +11,9 @@
 /** Bits of the hash kept in the title id: the prefix byte and the low 12 bits stay free. */
 #define TITLE_ID_HASH_MASK 0x00FFFFFFFFFFF000ull
 
+/** Block size of the hash table of the executable section, as in official programs. */
+#define EXEFS_HASH_BLOCK_SIZE 0x10000
+
 /** Longest arguments given to the homebrew, terminator included. */
 #define ARGUMENTS_LENGTH 640
 
@@ -67,8 +70,8 @@ static bool build_program(const ForwarderInput *input, Forwarder *forwarder) {
 
     if (is_built) {
         const NcaSection sections[] = {
-            { NCA_SECTION_PFS0, exefs.data, exefs.size },
-            { NCA_SECTION_ROMFS, romfs.data, romfs.size },
+            { NCA_SECTION_PFS0, exefs.data, exefs.size, EXEFS_HASH_BLOCK_SIZE },
+            { NCA_SECTION_ROMFS, romfs.data, romfs.size, 0 },
         };
         ByteBuffer *nca = &forwarder->ncas[FORWARDER_NCA_PROGRAM];
         is_built = nca_build(NCA_CONTENT_PROGRAM, forwarder->title_id, sections, 2, nca);
@@ -104,7 +107,7 @@ static bool build_control(const ForwarderInput *input, Forwarder *forwarder) {
     free(nacp);
 
     if (is_built) {
-        const NcaSection section = { NCA_SECTION_ROMFS, romfs.data, romfs.size };
+        const NcaSection section = { NCA_SECTION_ROMFS, romfs.data, romfs.size, 0 };
         ByteBuffer *nca = &forwarder->ncas[FORWARDER_NCA_CONTROL];
         is_built = nca_build(NCA_CONTENT_CONTROL, forwarder->title_id, &section, 1, nca);
         if (is_built) finish_nca(input, nca, &forwarder->contents[FORWARDER_NCA_CONTROL], CONTENT_TYPE_CONTROL);
@@ -136,7 +139,7 @@ static bool build_meta(const ForwarderInput *input, Forwarder *forwarder) {
     }
 
     if (is_built) {
-        const NcaSection section = { NCA_SECTION_PFS0, pfs0.data, pfs0.size };
+        const NcaSection section = { NCA_SECTION_PFS0, pfs0.data, pfs0.size, 0 };
         ByteBuffer *nca = &forwarder->ncas[FORWARDER_NCA_META];
         is_built = nca_build(NCA_CONTENT_META, forwarder->title_id, &section, 1, nca);
         if (is_built) finish_nca(input, nca, &forwarder->contents[FORWARDER_NCA_META], CONTENT_TYPE_META);

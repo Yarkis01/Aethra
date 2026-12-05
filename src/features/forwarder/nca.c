@@ -17,7 +17,7 @@
 #define HASH_TYPE_HIERARCHICAL_INTEGRITY 3
 #define ENCRYPTION_TYPE_NONE 1
 
-/** Block size of the hash table of a PFS0 section. */
+/** Default block size of the hash table of a PFS0 section. */
 #define PFS0_HASH_BLOCK_SIZE 0x1000
 
 /** Alignment of the PFS0 after its hash table. */
@@ -56,15 +56,16 @@
  * @param fs_header File system header to fill.
  */
 static void append_pfs0_section(const NcaSection *section, ByteBuffer *out, uint8_t *fs_header) {
-    size_t block_count = (section->size + PFS0_HASH_BLOCK_SIZE - 1) / PFS0_HASH_BLOCK_SIZE;
+    size_t block_size = section->hash_block_size != 0 ? section->hash_block_size : PFS0_HASH_BLOCK_SIZE;
+    size_t block_count = (section->size + block_size - 1) / block_size;
     size_t hash_table_size = block_count * SHA256_SIZE;
     size_t pfs0_offset = byte_align(hash_table_size, PFS0_HASH_TABLE_ALIGNMENT);
 
     size_t table_start = out->size;
     for (size_t block = 0; block < block_count; block++) {
         // The last block is hashed with its real size
-        size_t offset = block * PFS0_HASH_BLOCK_SIZE;
-        size_t size = section->size - offset < PFS0_HASH_BLOCK_SIZE ? section->size - offset : PFS0_HASH_BLOCK_SIZE;
+        size_t offset = block * block_size;
+        size_t size = section->size - offset < block_size ? section->size - offset : block_size;
         uint8_t hash[SHA256_SIZE];
         sha256_calculate(section->data + offset, size, hash);
         byte_buffer_append(out, hash, sizeof(hash));
@@ -78,7 +79,7 @@ static void append_pfs0_section(const NcaSection *section, ByteBuffer *out, uint
 
     uint8_t *hash_data = fs_header + FS_HASH_DATA;
     sha256_calculate(out->data + table_start, hash_table_size, hash_data);
-    byte_write_u32(hash_data + 0x20, PFS0_HASH_BLOCK_SIZE);
+    byte_write_u32(hash_data + 0x20, (uint32_t)block_size);
     byte_write_u32(hash_data + 0x24, 2);
     // Layer 0 is the hash table, layer 1 the PFS0
     byte_write_u64(hash_data + 0x28, 0);
@@ -176,6 +177,8 @@ bool nca_build(NcaContentType type, uint64_t program_id, const NcaSection *secti
         uint8_t *entry = header + HEADER_FS_ENTRIES + index * 0x10;
         byte_write_u32(entry, (uint32_t)(section_start / NCA_MEDIA_UNIT));
         byte_write_u32(entry + 0x4, (uint32_t)(out->size / NCA_MEDIA_UNIT));
+        // Marks the entry as used
+        entry[0x8] = 1;
         sha256_calculate(fs_header, sizeof(fs_header), header + HEADER_FS_HEADER_HASHES + index * SHA256_SIZE);
     }
 

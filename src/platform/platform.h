@@ -258,6 +258,19 @@ bool platform_reboot_to_hekate(void);
 bool platform_launch_homebrew(const char *path);
 
 /**
+ * @brief Installs a forwarder: a title on the HOME menu that opens a homebrew.
+ *
+ * Needs sigpatches on the console. Installing the same homebrew again replaces its forwarder.
+ *
+ * @param nro_path Path of the homebrew as the console opens it ("sdmc:/switch/…").
+ * @param nacp NACP of the homebrew, 0x4000 bytes.
+ * @param icon JPEG icon of the homebrew.
+ * @param icon_size Size of the icon.
+ * @return true once the forwarder is on the HOME menu.
+ */
+bool platform_install_forwarder(const char *nro_path, const uint8_t *nacp, const uint8_t *icon, size_t icon_size);
+
+/**
  * @brief Gives access to the sound archive of the system menu, where the sound effects come from.
  * @param path Buffer receiving the path of the archive.
  * @param length Size of the buffer.

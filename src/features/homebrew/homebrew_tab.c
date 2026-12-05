@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "features/forwarder/title_files.h"
 #include "platform/platform.h"
 #include "shared/format.h"
 #include "shared/i18n/i18n.h"
@@ -64,7 +65,8 @@
 #define EMPTY_MESSAGE_FONT_SIZE 16
 #define EMPTY_GAP 10
 
-#define MENU_WIDTH 440
+#define MENU_WIDTH 480
+#define CONFIRM_WIDTH 520
 
 #define ICONS_PER_FRAME 2
 #define SCROLL_SPEED 14.0f
@@ -94,6 +96,7 @@ static const SDL_Color MONOGRAM_COLORS[] = {
 typedef enum {
     MENU_CHOICE_LAUNCH,
     MENU_CHOICE_FAVORITE,
+    MENU_CHOICE_FORWARDER,
     MENU_CHOICE_COUNT
 } MenuChoice;
 
@@ -372,15 +375,33 @@ static int find_vertical_neighbour(const HomebrewTab *tab, int step) {
     return best;
 }
 
+static void open_information(HomebrewTab *tab, TabContext *context, StringId title, const char *message, StringId confirm_label);
+
 /**
- * @brief Starts the focused homebrew through the loader.
+ * @brief Checks whether a forwarder can be made for a homebrew: it needs an icon and metadata.
+ * @param app Homebrew.
+ * @return true when a forwarder can be installed.
+ */
+static bool can_install_forwarder(const HomebrewApp *app) {
+    return app->icon_size > 0 && app->nacp_offset > 0;
+}
+
+/**
+ * @brief Starts the focused homebrew through the loader, or tells the user that Aethra is already running.
  * @param tab Tab.
+ * @param context Shared resources and settings.
  * @return TAB_REQUEST_QUIT when the loader accepted it.
  */
-static TabRequest launch_focused(const HomebrewTab *tab) {
+static TabRequest launch_focused(HomebrewTab *tab, TabContext *context) {
     if (tab->tile_count == 0) return TAB_REQUEST_NONE;
 
     const HomebrewApp *app = get_app(tab, &tab->tiles[tab->focused_index]);
+    if (is_self(app)) {
+        LOG_INFO("Launching Aethra from Aethra: politely declined");
+        open_information(tab, context, STR_SELF_TITLE, i18n_get(STR_SELF_MESSAGE), STR_SELF_CONFIRM);
+        return TAB_REQUEST_NONE;
+    }
+
     LOG_INFO("Launching %s (%s)", app->name, app->display_path);
     if (!platform_launch_homebrew(app->path)) {
         LOG_ERROR("The loader cannot start %s", app->path);
@@ -389,6 +410,77 @@ static TabRequest launch_focused(const HomebrewTab *tab) {
     }
 
     return TAB_REQUEST_QUIT;
+}
+
+/**
+ * @brief Opens the confirmation before installing the forwarder of the focused homebrew.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void open_forwarder_confirmation(HomebrewTab *tab, TabContext *context) {
+    const HomebrewTile *tile = &tab->tiles[tab->focused_index];
+    const HomebrewApp *app = get_app(tab, tile);
+    DialogContent content = {
+        .title = DIALOG_NO_TEXT,
+        .message = DIALOG_NO_TEXT,
+        .confirm_label = STR_DIALOG_INSTALL,
+        .cancel_label = STR_DIALOG_CANCEL,
+        .width = CONFIRM_WIDTH,
+        .header_image = tile->icon,
+    };
+    snprintf(content.custom_title, sizeof(content.custom_title), i18n_get(STR_FORWARDER_CONFIRM_TITLE), app->name);
+    snprintf(content.custom_message, sizeof(content.custom_message), i18n_get(STR_FORWARDER_CONFIRM_MESSAGE), app->name);
+    snprintf(content.warning, sizeof(content.warning), "%s", i18n_get(STR_FORWARDER_WARNING));
+
+    tab->dialog_kind = HOMEBREW_DIALOG_FORWARDER_CONFIRM;
+    dialog_open(&tab->menu, context->skin, &content, 0);
+}
+
+/**
+ * @brief Opens a dialog that only informs, closed with A or B.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @param title Title.
+ * @param message Message, already written.
+ * @param confirm_label Label of the A hint.
+ */
+static void open_information(HomebrewTab *tab, TabContext *context, StringId title, const char *message, StringId confirm_label) {
+    DialogContent content = {
+        .title = title,
+        .message = DIALOG_NO_TEXT,
+        .confirm_label = confirm_label,
+        .cancel_label = DIALOG_NO_TEXT,
+        .width = CONFIRM_WIDTH,
+        .is_cancel_hidden = true,
+    };
+    snprintf(content.custom_message, sizeof(content.custom_message), "%s", message);
+
+    tab->dialog_kind = HOMEBREW_DIALOG_INFORMATION;
+    dialog_open(&tab->menu, context->skin, &content, 0);
+}
+
+/**
+ * @brief Installs the forwarder of the focused homebrew, then tells how it went.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void install_focused_forwarder(HomebrewTab *tab, TabContext *context) {
+    const HomebrewApp *app = get_app(tab, &tab->tiles[tab->focused_index]);
+    uint8_t *icon = homebrew_library_read_part(app, app->icon_offset, app->icon_size);
+    uint8_t *nacp = homebrew_library_read_part(app, app->nacp_offset, NACP_SIZE);
+    LOG_INFO("Installing a forwarder of %s", app->display_path);
+    bool is_installed = icon != NULL && nacp != NULL && platform_install_forwarder(app->display_path, nacp, icon, app->icon_size);
+    free(icon);
+    free(nacp);
+
+    char message[DIALOG_TEXT_LENGTH];
+    snprintf(message, sizeof(message), i18n_get(is_installed ? STR_FORWARDER_DONE_MESSAGE : STR_FORWARDER_FAILED_MESSAGE), app->name);
+    if (!is_installed) {
+        LOG_ERROR("The forwarder of %s was not installed", app->display_path);
+        sound_play(SOUND_EFFECT_ERROR);
+    }
+
+    open_information(tab, context, is_installed ? STR_FORWARDER_DONE_TITLE : STR_FORWARDER_FAILED_TITLE, message, STR_DIALOG_OK);
 }
 
 /**
@@ -421,10 +513,13 @@ static void toggle_focused_favorite(HomebrewTab *tab, TabContext *context) {
  * @param context Shared resources and settings.
  */
 static void open_menu(HomebrewTab *tab, TabContext *context) {
-    bool is_favorite = tab->tiles[tab->focused_index].is_favorite;
+    const HomebrewTile *tile = &tab->tiles[tab->focused_index];
+    const HomebrewApp *app = get_app(tab, tile);
+    bool is_favorite = tile->is_favorite;
     DialogContent content = {
         .title = STR_HINT_OPTIONS,
         .message = DIALOG_NO_TEXT,
+        .header_image = tile->icon,
         .item_count = MENU_CHOICE_COUNT,
         .confirm_label = STR_DIALOG_CONFIRM,
         .cancel_label = STR_DIALOG_CANCEL,
@@ -438,7 +533,17 @@ static void open_menu(HomebrewTab *tab, TabContext *context) {
         true,
         false,
     };
+    content.items[MENU_CHOICE_FORWARDER] = (DialogItem){
+        ICON_ADD_TO_HOME,
+        STR_HINT_INSTALL_FORWARDER,
+        STR_FORWARDER_MENU_SUBTITLE,
+        can_install_forwarder(app),
+        false,
+    };
+    snprintf(content.custom_title, sizeof(content.custom_title), "%s", app->name);
+    if (app->version[0] != '\0') snprintf(content.subtitle, sizeof(content.subtitle), i18n_get(STR_HOMEBREW_VERSION_LINE), app->version);
 
+    tab->dialog_kind = HOMEBREW_DIALOG_MENU;
     dialog_open(&tab->menu, context->skin, &content, MENU_CHOICE_LAUNCH);
 }
 
@@ -453,10 +558,20 @@ static TabRequest handle_menu_result(HomebrewTab *tab, TabContext *context, Dial
     if (result == DIALOG_RESULT_NONE) return TAB_REQUEST_NONE;
 
     MenuChoice choice = (MenuChoice)dialog_get_focused(&tab->menu);
+    HomebrewDialogKind kind = tab->dialog_kind;
     dialog_close(&tab->menu);
-    if (result != DIALOG_RESULT_CONFIRMED) return TAB_REQUEST_NONE;
+    if (result != DIALOG_RESULT_CONFIRMED || kind == HOMEBREW_DIALOG_INFORMATION) return TAB_REQUEST_NONE;
 
-    if (choice == MENU_CHOICE_LAUNCH) return launch_focused(tab);
+    if (kind == HOMEBREW_DIALOG_FORWARDER_CONFIRM) {
+        install_focused_forwarder(tab, context);
+        return TAB_REQUEST_NONE;
+    }
+
+    if (choice == MENU_CHOICE_LAUNCH) return launch_focused(tab, context);
+    if (choice == MENU_CHOICE_FORWARDER) {
+        open_forwarder_confirmation(tab, context);
+        return TAB_REQUEST_NONE;
+    }
 
     toggle_focused_favorite(tab, context);
     return TAB_REQUEST_NONE;
@@ -597,7 +712,6 @@ void homebrew_tab_init(HomebrewTab *tab, TabContext *context) {
 
     for (int index = 0; index < tab->library.count; index++) {
         const HomebrewApp *app = &tab->library.apps[index];
-        if (is_self(app)) continue;
 
         HomebrewTile *tile = &tab->tiles[tab->tile_count];
         tile->app_index = index;
@@ -706,7 +820,7 @@ TabRequest homebrew_tab_handle_actions(HomebrewTab *tab, TabContext *context, ui
     if (actions & (1u << ACTION_DOWN)) move_focus(tab, skin, find_vertical_neighbour(tab, 1));
     if (actions & (1u << ACTION_QUICK)) toggle_focused_favorite(tab, context);
     if (actions & (1u << ACTION_MENU)) open_menu(tab, context);
-    if (actions & (1u << ACTION_CONFIRM)) return launch_focused(tab);
+    if (actions & (1u << ACTION_CONFIRM)) return launch_focused(tab, context);
 
     return TAB_REQUEST_NONE;
 }
@@ -727,7 +841,7 @@ TabRequest homebrew_tab_handle_tap(HomebrewTab *tab, TabContext *context, float 
         if (!SDL_PointInFRect(&point, &rect)) continue;
 
         // A first tap selects, a tap on the selected homebrew starts it
-        if (index == tab->focused_index) return launch_focused(tab);
+        if (index == tab->focused_index) return launch_focused(tab, context);
 
         focus_tile(tab, context->skin, index);
         return TAB_REQUEST_NONE;

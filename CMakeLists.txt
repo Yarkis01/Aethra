@@ -65,6 +65,7 @@ set(COMMON_SOURCES
 
 if(NINTENDO_SWITCH)
     set(PLATFORM_SOURCES
+        src/platform/switch/forwarder_switch.c
         src/platform/switch/platform_switch.c
         src/platform/switch/system_switch.c
     )

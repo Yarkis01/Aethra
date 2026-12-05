@@ -149,6 +149,7 @@ static void read_metadata(HomebrewApp *app, FILE *file, Language language) {
     }
 
     if (assets.nacp.size < NACP_SIZE) return;
+    app->nacp_offset = header.size + assets.nacp.offset;
 
     char *nacp = malloc(NACP_SIZE);
     if (nacp == NULL) return;
@@ -273,20 +274,12 @@ void homebrew_library_free(HomebrewLibrary *library) {
  * @return The decoded image, or NULL. Must be freed with SDL_FreeSurface().
  */
 static SDL_Surface *decode_icon(const HomebrewApp *app) {
-    FILE *file = fopen(app->path, "rb");
-    if (file == NULL) return NULL;
-
-    uint8_t *data = malloc(app->icon_size);
-    bool is_read = data != NULL
-        && fseek(file, (long)app->icon_offset, SEEK_SET) == 0
-        && fread(data, app->icon_size, 1, file) == 1;
-    fclose(file);
+    uint8_t *data = homebrew_library_read_part(app, app->icon_offset, app->icon_size);
+    if (data == NULL) return NULL;
 
     SDL_Surface *image = NULL;
-    if (is_read) {
-        SDL_RWops *stream = SDL_RWFromConstMem(data, (int)app->icon_size);
-        if (stream != NULL) image = IMG_Load_RW(stream, 1);
-    }
+    SDL_RWops *stream = SDL_RWFromConstMem(data, (int)app->icon_size);
+    if (stream != NULL) image = IMG_Load_RW(stream, 1);
 
     free(data);
     return image;
@@ -313,6 +306,22 @@ static void round_corners(SDL_Surface *icon, int radius) {
             row[x] = (row[x] & 0x00FFFFFFu) | (alpha << 24);
         }
     }
+}
+
+uint8_t *homebrew_library_read_part(const HomebrewApp *app, uint64_t offset, size_t size) {
+    FILE *file = fopen(app->path, "rb");
+    if (file == NULL) return NULL;
+
+    uint8_t *data = malloc(size);
+    bool is_read = data != NULL && fseek(file, (long)offset, SEEK_SET) == 0 && fread(data, size, 1, file) == 1;
+    fclose(file);
+
+    if (!is_read) {
+        free(data);
+        return NULL;
+    }
+
+    return data;
 }
 
 SDL_Surface *homebrew_library_load_icon(const HomebrewApp *app, int size, int radius) {

@@ -24,7 +24,8 @@ add_custom_command(
     OUTPUT "${LOADER_NSO}" "${LOADER_NPDM}"
     COMMAND ${CMAKE_COMMAND} -E copy "${LOADER_EXEFS_DIRECTORY}/main" "${LOADER_NSO}"
     COMMAND ${CMAKE_COMMAND} -E copy "${LOADER_EXEFS_DIRECTORY}/main.npdm" "${LOADER_NPDM}"
-    DEPENDS aethra_loader_nsp
+    # The files, not only the target, so that a new build of the loader is copied again
+    DEPENDS aethra_loader_nsp "${LOADER_EXEFS_DIRECTORY}/main" "${LOADER_EXEFS_DIRECTORY}/main.npdm"
     COMMENT "Preparing the loader for embedding"
     VERBATIM
 )

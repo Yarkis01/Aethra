@@ -25,6 +25,8 @@ typedef enum {
     ICON_REBOOT_HEKATE,
     ICON_PLAY,
     ICON_STAR,
+    ICON_ADD_TO_HOME,
+    ICON_WARNING,
     /** Shape of a microSD card, filled; drawn twice to show how full it is. */
     ICON_SD_CARD,
     /** Body of a memory chip, filled. */

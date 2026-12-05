@@ -45,6 +45,16 @@ typedef struct {
 } HomebrewDetailTexts;
 
 /**
+ * @brief What the dialog of the tab is showing.
+ */
+typedef enum {
+    HOMEBREW_DIALOG_MENU,
+    HOMEBREW_DIALOG_FORWARDER_CONFIRM,
+    /** A dialog that only informs, such as the result of an install. */
+    HOMEBREW_DIALOG_INFORMATION,
+} HomebrewDialogKind;
+
+/**
  * @brief Homebrew tab: favorites, then every other homebrew, in a grid of tiles described by a strip below it.
  */
 typedef struct {
@@ -68,6 +78,7 @@ typedef struct {
     int next_icon_index;
     /** Options of the focused homebrew, opened with X. */
     Dialog menu;
+    HomebrewDialogKind dialog_kind;
 
     TextTexture favorites_title;
     TextTexture favorites_count;

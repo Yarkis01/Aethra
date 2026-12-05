@@ -48,6 +48,8 @@ typedef struct {
     NcaSectionType type;
     const uint8_t *data;
     size_t size;
+    /** Block size of the hash table of a PFS0, 0 for the default (0x1000). Unused for a RomFS. */
+    uint32_t hash_block_size;
 } NcaSection;
 
 /**

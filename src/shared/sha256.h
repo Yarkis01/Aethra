@@ -8,7 +8,7 @@
 #define SHA256_SIZE 32
 
 /** Size of the blocks SHA-256 works on, in bytes. */
-#define SHA256_BLOCK_SIZE 64
+#define SHA256_BLOCK_BYTES 64
 
 /**
  * @brief State of a SHA-256 hash being computed in several parts.
@@ -16,15 +16,15 @@
 typedef struct {
     uint32_t state[8];
     uint64_t length;
-    uint8_t block[SHA256_BLOCK_SIZE];
+    uint8_t block[SHA256_BLOCK_BYTES];
     size_t block_length;
-} Sha256Context;
+} Sha256Hasher;
 
 /**
  * @brief Starts a new hash.
  * @param context Context to initialize.
  */
-void sha256_init(Sha256Context *context);
+void sha256_init(Sha256Hasher *context);
 
 /**
  * @brief Adds data to a hash.
@@ -32,14 +32,14 @@ void sha256_init(Sha256Context *context);
  * @param data Data to add.
  * @param size Size of the data, in bytes.
  */
-void sha256_update(Sha256Context *context, const void *data, size_t size);
+void sha256_update(Sha256Hasher *context, const void *data, size_t size);
 
 /**
  * @brief Ends a hash and writes it.
  * @param context Context of the hash, which must be started again before being reused.
  * @param hash Buffer of SHA256_SIZE bytes receiving the hash.
  */
-void sha256_final(Sha256Context *context, uint8_t *hash);
+void sha256_final(Sha256Hasher *context, uint8_t *hash);
 
 /**
  * @brief Computes the hash of data in one call.

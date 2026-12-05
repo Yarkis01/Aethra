@@ -49,7 +49,7 @@ static void test_parts_match_one_call(void) {
     uint8_t whole[SHA256_SIZE];
     sha256_calculate(data, sizeof(data), whole);
 
-    Sha256Context context;
+    Sha256Hasher context;
     sha256_init(&context);
     sha256_update(&context, data, 1);
     sha256_update(&context, data + 1, 63);

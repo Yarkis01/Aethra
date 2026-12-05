@@ -81,6 +81,12 @@ bool platform_launch_homebrew(const char *path) {
     return true;
 }
 
+bool platform_install_forwarder(const char *nro_path, const uint8_t *nacp, const uint8_t *icon, size_t icon_size) {
+    (void)nacp;
+    LOG_INFO("Simulated forwarder install of %s (icon of %u bytes)", nro_path, (unsigned)icon_size);
+    return icon != NULL;
+}
+
 bool platform_open_system_sounds(char *path, size_t length) {
     // The simulator has no system menu; a copy of its archive can be given for testing
     const char *archive = getenv("AETHRA_SOUND_ARCHIVE");

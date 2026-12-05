@@ -82,18 +82,18 @@ static void process_block(uint32_t *state, const uint8_t *block) {
     state[7] += h;
 }
 
-void sha256_init(Sha256Context *context) {
+void sha256_init(Sha256Hasher *context) {
     memcpy(context->state, INITIAL_STATE, sizeof(INITIAL_STATE));
     context->length = 0;
     context->block_length = 0;
 }
 
-void sha256_update(Sha256Context *context, const void *data, size_t size) {
+void sha256_update(Sha256Hasher *context, const void *data, size_t size) {
     const uint8_t *bytes = data;
     context->length += size;
 
     while (size > 0) {
-        size_t count = SHA256_BLOCK_SIZE - context->block_length;
+        size_t count = SHA256_BLOCK_BYTES - context->block_length;
         if (count > size) count = size;
 
         memcpy(context->block + context->block_length, bytes, count);
@@ -101,18 +101,18 @@ void sha256_update(Sha256Context *context, const void *data, size_t size) {
         bytes += count;
         size -= count;
 
-        if (context->block_length == SHA256_BLOCK_SIZE) {
+        if (context->block_length == SHA256_BLOCK_BYTES) {
             process_block(context->state, context->block);
             context->block_length = 0;
         }
     }
 }
 
-void sha256_final(Sha256Context *context, uint8_t *hash) {
+void sha256_final(Sha256Hasher *context, uint8_t *hash) {
     uint64_t bit_length = context->length * 8;
 
     // A 1 bit, zeros up to 8 bytes before the end of a block, then the length in bits
-    uint8_t padding[SHA256_BLOCK_SIZE] = { 0x80 };
+    uint8_t padding[SHA256_BLOCK_BYTES] = { 0x80 };
     size_t padding_length = context->block_length < 56 ? 56 - context->block_length : 120 - context->block_length;
     sha256_update(context, padding, padding_length);
 
@@ -129,7 +129,7 @@ void sha256_final(Sha256Context *context, uint8_t *hash) {
 }
 
 void sha256_calculate(const void *data, size_t size, uint8_t *hash) {
-    Sha256Context context;
+    Sha256Hasher context;
     sha256_init(&context);
     sha256_update(&context, data, size);
     sha256_final(&context, hash);

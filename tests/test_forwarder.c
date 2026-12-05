@@ -172,6 +172,7 @@ static const uint8_t *check_nca(const uint8_t *nca, size_t size, int type, int i
     uint64_t start = (uint64_t)byte_read_u32(nca + 0x240 + index * 0x10) * 0x200;
     uint64_t end = (uint64_t)byte_read_u32(nca + 0x244 + index * 0x10) * 0x200;
     CHECK(start >= 0xC00 && end <= size && start < end);
+    CHECK_INT_EQ(nca[0x248 + index * 0x10], 1);
 
     if (fs_header[0x2] == 1) return check_pfs0_section(nca + start, fs_header + 0x8);
     return check_romfs_section(nca + start, fs_header + 0x8);
@@ -251,8 +252,8 @@ static void test_nca(void) {
     CHECK(romfs_build(&file, 1, &romfs));
 
     const NcaSection sections[] = {
-        { NCA_SECTION_PFS0, pfs0.data, pfs0.size },
-        { NCA_SECTION_ROMFS, romfs.data, romfs.size },
+        { NCA_SECTION_PFS0, pfs0.data, pfs0.size, 0x4000 },
+        { NCA_SECTION_ROMFS, romfs.data, romfs.size, 0 },
     };
     CHECK(nca_build(NCA_CONTENT_PROGRAM, NRO_TITLE_ID, sections, 2, &nca));
     CHECK_INT_EQ(nca.size % 0x200, 0);

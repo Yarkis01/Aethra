@@ -28,12 +28,18 @@ set(COMMON_SOURCES
     src/main.c
     src/app/app.c
     src/app/settings.c
+    src/features/forwarder/forwarder_builder.c
+    src/features/forwarder/nca.c
+    src/features/forwarder/pfs0.c
+    src/features/forwarder/romfs.c
+    src/features/forwarder/title_files.c
     src/features/homebrew/homebrew_library.c
     src/features/homebrew/homebrew_tab.c
     src/features/settings/settings_tab.c
     src/features/system/system_tab.c
     src/shared/audio/dsp_adpcm.c
     src/shared/audio/sound_archive.c
+    src/shared/byte_buffer.c
     src/shared/file_utils.c
     src/shared/format.c
     src/shared/i18n/i18n.c
@@ -41,6 +47,7 @@ set(COMMON_SOURCES
     src/shared/i18n/lang_fr.c
     src/shared/ini.c
     src/shared/logger.c
+    src/shared/sha256.c
     src/ui/components/controls.c
     src/ui/components/dialog.c
     src/ui/components/footer.c

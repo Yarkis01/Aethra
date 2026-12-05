@@ -33,3 +33,13 @@ aethra_add_test(test_format
     src/shared/i18n/lang_fr.c
 )
 aethra_add_test(test_settings src/app/settings.c src/shared/ini.c src/shared/file_utils.c)
+aethra_add_test(test_sha256 src/shared/sha256.c)
+aethra_add_test(test_forwarder
+    src/features/forwarder/forwarder_builder.c
+    src/features/forwarder/nca.c
+    src/features/forwarder/pfs0.c
+    src/features/forwarder/romfs.c
+    src/features/forwarder/title_files.c
+    src/shared/byte_buffer.c
+    src/shared/sha256.c
+)

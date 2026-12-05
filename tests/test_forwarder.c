@@ -311,7 +311,7 @@ static void test_nacp(void) {
     byte_write_u64(nacp + 0x3080, 0x100000);
     nacp[0x3025] = 1;
 
-    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID, NULL, false);
+    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID, NULL, false, false);
     CHECK_STR_EQ((const char *)nacp, "Mon jeu");
     CHECK_STR_EQ((const char *)nacp + NACP_NAME_LENGTH, "Moi");
     CHECK_INT_EQ(byte_read_u32(nacp + 0x302C), 1);
@@ -331,15 +331,17 @@ static void test_nacp_customized(void) {
     strcpy((char *)nacp, "Original");
     strcpy((char *)nacp + NACP_NAME_LENGTH, "Auteur");
 
-    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID, "Mon raccourci", true);
+    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID, "Mon raccourci", true, true);
     CHECK_STR_EQ((const char *)nacp, "Mon raccourci");
     CHECK_STR_EQ((const char *)nacp + NACP_NAME_LENGTH, "Auteur");
     CHECK_INT_EQ(nacp[0x3025], 1);
+    CHECK_INT_EQ(nacp[0x30F0], 2);
+    CHECK_INT_EQ(nacp[0x30F1], 0);
 
     char long_name[NACP_NAME_LENGTH + 50];
     memset(long_name, 'n', sizeof(long_name) - 1);
     long_name[sizeof(long_name) - 1] = '\0';
-    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID, long_name, false);
+    nacp_prepare_for_forwarder(nacp, NRO_TITLE_ID, long_name, false, false);
     CHECK_INT_EQ(strlen((const char *)nacp), NACP_NAME_LENGTH - 1);
     CHECK_STR_EQ((const char *)nacp + NACP_NAME_LENGTH, "Auteur");
     CHECK_INT_EQ(nacp[0x3025], 0);
@@ -463,12 +465,18 @@ static void test_forwarder_customized(void) {
     strcpy((char *)nacp, "Aethra");
     static const uint8_t ICON[] = { 0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6 };
     static const uint8_t LOADER[] = { 'N', 'S', 'O', '0' };
+    static const uint8_t LOGO_PNG[] = { 0x89, 'P', 'N', 'G' };
+    static const uint8_t LOGO_GIF[] = { 'G', 'I', 'F', '8', '9', 'a' };
 
     ForwarderInput input = {
         .nro_path = NRO_PATH,
         .nacp = nacp,
         .icon = ICON,
         .icon_size = sizeof(ICON),
+        .logo_png = LOGO_PNG,
+        .logo_png_size = sizeof(LOGO_PNG),
+        .logo_gif = LOGO_GIF,
+        .logo_gif_size = sizeof(LOGO_GIF),
         .name = "Mon menu",
         .arguments = "--theme oled",
         .is_user_selected_at_launch = true,
@@ -490,10 +498,17 @@ static void test_forwarder_customized(void) {
     const char *expected = "\"" NRO_PATH "\" --theme oled";
     CHECK(file != NULL && size == strlen(expected) && memcmp(file, expected, size) == 0);
 
+    // The logo is the third section, with both files
+    const uint8_t *logo = check_nca(program, forwarder.ncas[FORWARDER_NCA_PROGRAM].size, NCA_CONTENT_PROGRAM, 2);
+    file = find_pfs0_file(logo, "NintendoLogo.png", &size);
+    CHECK(file != NULL && size == sizeof(LOGO_PNG) && memcmp(file, LOGO_PNG, size) == 0);
+    file = find_pfs0_file(logo, "StartupMovie.gif", &size);
+    CHECK(file != NULL && size == sizeof(LOGO_GIF) && memcmp(file, LOGO_GIF, size) == 0);
+
     uint8_t *control = decrypt_copy(&forwarder.ncas[FORWARDER_NCA_CONTROL]);
     romfs = check_nca(control, forwarder.ncas[FORWARDER_NCA_CONTROL].size, NCA_CONTENT_CONTROL, 0);
     file = find_romfs_file(romfs, "control.nacp", &size);
-    CHECK(file != NULL && strcmp((const char *)file, "Mon menu") == 0 && file[0x3025] == 1);
+    CHECK(file != NULL && strcmp((const char *)file, "Mon menu") == 0 && file[0x3025] == 1 && file[0x30F1] == 0);
 
     free(program);
     free(control);

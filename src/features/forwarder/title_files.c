@@ -30,6 +30,7 @@
 /** From the user account save data size to the BCAT storage size: 5 sizes of 8 bytes. */
 #define NACP_SAVE_SIZES 0x3080
 #define NACP_SAVE_SIZES_LENGTH 0x28
+#define NACP_LOGO_TYPE 0x30F0
 #define NACP_LOGO_HANDLING 0x30F1
 /** From the largest user account save data size to the cache storage index: sizes the title may grow to. */
 #define NACP_SAVE_SIZES_MAX 0x3148
@@ -39,8 +40,11 @@
 #define STARTUP_USER_ACCOUNT_NONE 0
 #define STARTUP_USER_ACCOUNT_REQUIRED 1
 
-/** The title shows no startup logo by itself. */
+/** The system shows the logo section at startup, or the title takes care of it (and shows none). */
+#define LOGO_HANDLING_AUTO 0
 #define LOGO_HANDLING_MANUAL 1
+/** Kind of logo shown: the plain one, without the "Licensed by" mention. */
+#define LOGO_TYPE_NINTENDO 2
 
 #define LANGUAGE_AMERICAN_ENGLISH 0
 
@@ -124,7 +128,7 @@ static void fill_american_english_entry(uint8_t *nacp) {
     }
 }
 
-void nacp_prepare_for_forwarder(uint8_t *nacp, uint64_t application_id, const char *name, bool is_user_selected_at_launch) {
+void nacp_prepare_for_forwarder(uint8_t *nacp, uint64_t application_id, const char *name, bool is_user_selected_at_launch, bool has_startup_logo) {
     fill_american_english_entry(nacp);
     byte_write_u32(nacp + NACP_SUPPORTED_LANGUAGE_FLAG, 1u << LANGUAGE_AMERICAN_ENGLISH);
 
@@ -136,7 +140,8 @@ void nacp_prepare_for_forwarder(uint8_t *nacp, uint64_t application_id, const ch
     }
 
     nacp[NACP_STARTUP_USER_ACCOUNT] = is_user_selected_at_launch ? STARTUP_USER_ACCOUNT_REQUIRED : STARTUP_USER_ACCOUNT_NONE;
-    nacp[NACP_LOGO_HANDLING] = LOGO_HANDLING_MANUAL;
+    nacp[NACP_LOGO_TYPE] = LOGO_TYPE_NINTENDO;
+    nacp[NACP_LOGO_HANDLING] = has_startup_logo ? LOGO_HANDLING_AUTO : LOGO_HANDLING_MANUAL;
     byte_write_u64(nacp + NACP_PRESENCE_GROUP_ID, application_id);
     byte_write_u64(nacp + NACP_SAVE_DATA_OWNER_ID, application_id);
     memset(nacp + NACP_SAVE_SIZES, 0, NACP_SAVE_SIZES_LENGTH);

@@ -14,6 +14,9 @@
 /** Block size of the hash table of the executable section, as in official programs. */
 #define EXEFS_HASH_BLOCK_SIZE 0x10000
 
+/** Block size of the hash table of the logo section. */
+#define LOGO_HASH_BLOCK_SIZE 0x1000
+
 /** Longest arguments given to the homebrew, terminator included. */
 #define ARGUMENTS_LENGTH 640
 
@@ -26,6 +29,15 @@
  * @param content Description to fill.
  * @param type Kind of the NCA for the content metadata.
  */
+/**
+ * @brief Checks whether the forwarder has a startup logo: the picture and the animation, both.
+ * @param input What the forwarder is made of.
+ * @return true when both are given.
+ */
+static bool has_startup_logo(const ForwarderInput *input) {
+    return input->logo_png != NULL && input->logo_png_size > 0 && input->logo_gif != NULL && input->logo_gif_size > 0;
+}
+
 static void finish_nca(const ForwarderInput *input, ByteBuffer *nca, TitleContent *content, ContentType type) {
     input->encrypt_header(nca->data, input->encrypt_context);
     content->type = type;
@@ -62,25 +74,38 @@ static bool build_program(const ForwarderInput *input, Forwarder *forwarder) {
         { "nextNroPath", (const uint8_t *)input->nro_path, strlen(input->nro_path) },
     };
 
+    const ArchiveFile logo_files[] = {
+        { "NintendoLogo.png", input->logo_png, input->logo_png_size },
+        { "StartupMovie.gif", input->logo_gif, input->logo_gif_size },
+    };
+
     ByteBuffer exefs;
     ByteBuffer romfs;
+    ByteBuffer logo;
     byte_buffer_init(&exefs);
     byte_buffer_init(&romfs);
-    bool is_built = pfs0_build(exefs_files, 2, &exefs) && romfs_build(romfs_files, 2, &romfs);
+    byte_buffer_init(&logo);
+    bool is_logo_shown = has_startup_logo(input);
+    bool is_built = pfs0_build(exefs_files, 2, &exefs)
+        && romfs_build(romfs_files, 2, &romfs)
+        && (!is_logo_shown || pfs0_build(logo_files, 2, &logo));
     free(npdm);
 
     if (is_built) {
+        // The logo, when there is one, is the third section of a program
         const NcaSection sections[] = {
             { NCA_SECTION_PFS0, exefs.data, exefs.size, EXEFS_HASH_BLOCK_SIZE },
             { NCA_SECTION_ROMFS, romfs.data, romfs.size, 0 },
+            { NCA_SECTION_PFS0, logo.data, logo.size, LOGO_HASH_BLOCK_SIZE },
         };
         ByteBuffer *nca = &forwarder->ncas[FORWARDER_NCA_PROGRAM];
-        is_built = nca_build(NCA_CONTENT_PROGRAM, forwarder->title_id, sections, 2, nca);
+        is_built = nca_build(NCA_CONTENT_PROGRAM, forwarder->title_id, sections, is_logo_shown ? 3 : 2, nca);
         if (is_built) finish_nca(input, nca, &forwarder->contents[FORWARDER_NCA_PROGRAM], CONTENT_TYPE_PROGRAM);
     }
 
     byte_buffer_free(&exefs);
     byte_buffer_free(&romfs);
+    byte_buffer_free(&logo);
     return is_built;
 }
 
@@ -95,7 +120,7 @@ static bool build_control(const ForwarderInput *input, Forwarder *forwarder) {
     if (nacp == NULL) return false;
 
     memcpy(nacp, input->nacp, NACP_SIZE);
-    nacp_prepare_for_forwarder(nacp, forwarder->title_id, input->name, input->is_user_selected_at_launch);
+    nacp_prepare_for_forwarder(nacp, forwarder->title_id, input->name, input->is_user_selected_at_launch, has_startup_logo(input));
 
     const ArchiveFile files[] = {
         { "control.nacp", nacp, NACP_SIZE },

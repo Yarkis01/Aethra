@@ -6,6 +6,8 @@
 
 #include "features/forwarder/forwarder_builder.h"
 #include "features/forwarder/nca.h"
+#include "NintendoLogo_png.h"
+#include "StartupMovie_gif.h"
 #include "loader_npdm.h"
 #include "loader_nso.h"
 #include "shared/logger.h"
@@ -262,6 +264,10 @@ bool platform_install_forwarder(const ForwarderRequest *request) {
         .name = request->name,
         .arguments = request->arguments,
         .is_user_selected_at_launch = request->is_user_selected_at_launch,
+        .logo_png = NintendoLogo_png,
+        .logo_png_size = NintendoLogo_png_size,
+        .logo_gif = StartupMovie_gif,
+        .logo_gif_size = StartupMovie_gif_size,
         .loader_nso = loader_nso,
         .loader_nso_size = loader_nso_size,
         .loader_npdm = loader_npdm,

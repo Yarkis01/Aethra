@@ -93,6 +93,13 @@ if(NINTENDO_SWITCH)
     include(loader/loader.cmake)
     target_link_libraries(aethra PRIVATE aethra_loader_binaries)
 
+    # Startup logo of the forwarders, made by tools/forwarder-logo
+    dkp_add_embedded_binary_library(aethra_logo_binaries
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/forwarder/NintendoLogo.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/forwarder/StartupMovie.gif"
+    )
+    target_link_libraries(aethra PRIVATE aethra_logo_binaries)
+
     nx_generate_nacp(
         OUTPUT aethra.nacp
         NAME "Aethra"

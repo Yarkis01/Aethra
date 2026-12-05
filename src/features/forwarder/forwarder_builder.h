@@ -45,6 +45,11 @@ typedef struct {
     const char *arguments;
     /** Shows the user selector of the console when the forwarder starts, for homebrews that work on one user. */
     bool is_user_selected_at_launch;
+    /** Startup logo shown in the top-left corner (PNG) and animation in the bottom-right corner (GIF). Both or none. */
+    const uint8_t *logo_png;
+    size_t logo_png_size;
+    const uint8_t *logo_gif;
+    size_t logo_gif_size;
     /** Program and access rights of the loader, embedded in Aethra. */
     const uint8_t *loader_nso;
     size_t loader_nso_size;

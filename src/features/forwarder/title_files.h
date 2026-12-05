@@ -69,14 +69,15 @@ bool npdm_set_program_id(uint8_t *npdm, size_t size, uint64_t program_id);
 /**
  * @brief Adapts the NACP of a homebrew to be installed as a title.
  *
- * Links it to the title, removes its save data sizes so that no save is created, skips the startup logo,
- * and fills the American English entry, the only language the forwarder has an icon for.
+ * Links it to the title, removes its save data sizes so that no save is created, sets how the startup logo
+ * is shown, and fills the American English entry, the only language the forwarder has an icon for.
  *
  * @param nacp Bytes of the NACP (NACP_SIZE), changed in place.
  * @param application_id Title of the forwarder.
  * @param name Name shown on the HOME menu, NULL or empty to keep the one of the homebrew.
  * @param is_user_selected_at_launch true to show the user selector of the console when the title starts.
+ * @param has_startup_logo true when the program has a logo section, which the system then shows at startup.
  */
-void nacp_prepare_for_forwarder(uint8_t *nacp, uint64_t application_id, const char *name, bool is_user_selected_at_launch);
+void nacp_prepare_for_forwarder(uint8_t *nacp, uint64_t application_id, const char *name, bool is_user_selected_at_launch, bool has_startup_logo);
 
 #endif

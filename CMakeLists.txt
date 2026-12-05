@@ -28,12 +28,20 @@ set(COMMON_SOURCES
     src/main.c
     src/app/app.c
     src/app/settings.c
+    src/features/forwarder/forwarder_builder.c
+    src/features/forwarder/nca.c
+    src/features/forwarder/pfs0.c
+    src/features/forwarder/romfs.c
+    src/features/forwarder/title_files.c
+    src/features/homebrew/forwarder_page.c
     src/features/homebrew/homebrew_library.c
+    src/features/homebrew/icon_picker.c
     src/features/homebrew/homebrew_tab.c
     src/features/settings/settings_tab.c
     src/features/system/system_tab.c
     src/shared/audio/dsp_adpcm.c
     src/shared/audio/sound_archive.c
+    src/shared/byte_buffer.c
     src/shared/file_utils.c
     src/shared/format.c
     src/shared/i18n/i18n.c
@@ -41,6 +49,7 @@ set(COMMON_SOURCES
     src/shared/i18n/lang_fr.c
     src/shared/ini.c
     src/shared/logger.c
+    src/shared/sha256.c
     src/ui/components/controls.c
     src/ui/components/dialog.c
     src/ui/components/footer.c
@@ -58,6 +67,7 @@ set(COMMON_SOURCES
 
 if(NINTENDO_SWITCH)
     set(PLATFORM_SOURCES
+        src/platform/switch/forwarder_switch.c
         src/platform/switch/platform_switch.c
         src/platform/switch/system_switch.c
     )
@@ -78,6 +88,17 @@ if(NINTENDO_SWITCH)
     # The Switch only has static libraries, their private dependencies must be linked too
     target_compile_options(aethra PRIVATE ${SDL_STATIC_CFLAGS})
     target_link_libraries(aethra PRIVATE ${SDL_STATIC_LDFLAGS})
+
+    # The loader of the forwarders is built first, then embedded in Aethra
+    include(loader/loader.cmake)
+    target_link_libraries(aethra PRIVATE aethra_loader_binaries)
+
+    # Startup logo of the forwarders, made by tools/forwarder-logo
+    dkp_add_embedded_binary_library(aethra_logo_binaries
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/forwarder/NintendoLogo.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/forwarder/StartupMovie.gif"
+    )
+    target_link_libraries(aethra PRIVATE aethra_logo_binaries)
 
     nx_generate_nacp(
         OUTPUT aethra.nacp

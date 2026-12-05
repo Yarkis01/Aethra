@@ -33,6 +33,8 @@ typedef struct {
     /** Position and size of the JPEG icon in the file, 0 when it has none. */
     uint64_t icon_offset;
     uint32_t icon_size;
+    /** Position of the NACP (0x4000 bytes) in the file, 0 when it has none. */
+    uint64_t nacp_offset;
 } HomebrewApp;
 
 /**
@@ -56,6 +58,15 @@ bool homebrew_library_scan(HomebrewLibrary *library, Language language);
  * @param library Library to release.
  */
 void homebrew_library_free(HomebrewLibrary *library);
+
+/**
+ * @brief Reads a part of the file of a homebrew, such as its icon or its NACP.
+ * @param app Homebrew to read.
+ * @param offset Position of the part in the file.
+ * @param size Size of the part.
+ * @return The bytes, to free with free(), or NULL when the file cannot be read.
+ */
+uint8_t *homebrew_library_read_part(const HomebrewApp *app, uint64_t offset, size_t size);
 
 /**
  * @brief Decodes the icon of a homebrew, scales it to a square and rounds its corners.

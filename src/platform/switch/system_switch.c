@@ -5,6 +5,8 @@
 
 #include <switch.h>
 
+#include "shared/logger.h"
+
 /** Hekate keeps a copy of itself here, updated each time it boots. */
 #define HEKATE_PAYLOAD_PATH "sdmc:/bootloader/update.bin"
 
@@ -391,6 +393,25 @@ static bool set_reboot_payload(void) {
         .buffers = { { s_payload, sizeof(s_payload) } },
     );
     serviceClose(&service);
+    return R_SUCCEEDED(result);
+}
+
+bool platform_show_keyboard(const char *guide, const char *initial, char *out, size_t length) {
+    SwkbdConfig keyboard;
+    Result result = swkbdCreate(&keyboard, 0);
+    if (R_FAILED(result)) {
+        LOG_ERROR("The keyboard cannot open (0x%X)", result);
+        return false;
+    }
+
+    swkbdConfigMakePresetDefault(&keyboard);
+    swkbdConfigSetGuideText(&keyboard, guide);
+    swkbdConfigSetInitialText(&keyboard, initial);
+    swkbdConfigSetStringLenMax(&keyboard, (u32)(length - 1));
+
+    // A cancelled keyboard returns a result too: only a success is a confirmed text
+    result = swkbdShow(&keyboard, out, length);
+    swkbdClose(&keyboard);
     return R_SUCCEEDED(result);
 }
 

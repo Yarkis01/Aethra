@@ -21,6 +21,17 @@
 #define ITEM_CHECK_SIZE 20
 #define ITEM_FOCUS_GAP 3
 
+#define HEADER_IMAGE_SIZE 48
+#define HEADER_IMAGE_GAP 14
+#define SUBTITLE_FONT_SIZE 14
+#define SUBTITLE_GAP 2
+
+#define WARNING_FONT_SIZE 15
+#define WARNING_PADDING_X 16
+#define WARNING_PADDING_Y 14
+#define WARNING_ICON_SIZE 22
+#define WARNING_ICON_GAP 12
+
 #define HINT_GLYPH_SIZE 26
 #define HINT_GLYPH_FONT_SIZE 14
 #define HINT_LABEL_FONT_SIZE 15
@@ -32,8 +43,11 @@
  * @brief Positions of the parts of the panel, derived from the rendered texts.
  */
 typedef struct {
+    float message_top;
     float items_top;
+    SDL_FRect warning;
     SDL_FRect confirm_hint;
+    SDL_FRect quick_hint;
     SDL_FRect cancel_hint;
 } DialogLayout;
 
@@ -56,22 +70,64 @@ static float get_hint_width(const TextTexture *label) {
 }
 
 /**
- * @brief Computes where the choices and the hints sit in the panel.
+ * @brief Checks whether the dialog shows a message, given by id or written by the caller.
+ * @param dialog Dialog.
+ * @return true when it has a message.
+ */
+static bool has_message(const Dialog *dialog) {
+    return dialog->content.custom_message[0] != '\0' || dialog->content.message != DIALOG_NO_TEXT;
+}
+
+/**
+ * @brief Gets the height of the header: the title, its subtitle and the picture beside them.
+ * @param dialog Dialog with rendered texts.
+ * @return The height, in pixels.
+ */
+static float get_header_height(const Dialog *dialog) {
+    float height = dialog->title.height;
+    if (dialog->content.subtitle[0] != '\0') height += SUBTITLE_GAP + dialog->subtitle.height;
+    if (dialog->content.header_image != NULL && height < HEADER_IMAGE_SIZE) height = HEADER_IMAGE_SIZE;
+    return height;
+}
+
+/**
+ * @brief Gets the height of the warning box.
+ * @param dialog Dialog with rendered texts.
+ * @return The height, 0 without a warning.
+ */
+static float get_warning_height(const Dialog *dialog) {
+    if (dialog->content.warning[0] == '\0') return 0.0f;
+
+    float text_height = dialog->warning.height > WARNING_ICON_SIZE ? dialog->warning.height : WARNING_ICON_SIZE;
+    return WARNING_PADDING_Y * 2 + text_height;
+}
+
+/**
+ * @brief Computes where the message, the choices, the warning and the hints sit in the panel.
  * @param dialog Dialog with rendered texts.
  * @return The layout.
  */
 static DialogLayout compute_layout(const Dialog *dialog) {
     DialogLayout layout;
-    float y = dialog->panel.y + PADDING + dialog->title.height + SECTION_GAP;
-    if (dialog->content.message != DIALOG_NO_TEXT) y += dialog->message.height + SECTION_GAP;
+    float y = dialog->panel.y + PADDING + get_header_height(dialog) + SECTION_GAP;
+    layout.message_top = y;
+    if (has_message(dialog)) y += dialog->message.height + SECTION_GAP;
+
+    float warning_height = get_warning_height(dialog);
+    layout.warning = (SDL_FRect){ dialog->panel.x + PADDING, y, dialog->panel.w - PADDING * 2, warning_height };
+    if (warning_height > 0.0f) y += warning_height + SECTION_GAP;
     layout.items_top = y;
 
     float hints_top = dialog->panel.y + dialog->panel.h - PADDING - HINT_GLYPH_SIZE;
     float right = dialog->panel.x + dialog->panel.w - PADDING;
-    float cancel_width = get_hint_width(&dialog->cancel_label);
+    float cancel_width = dialog->content.is_cancel_hidden ? 0.0f : get_hint_width(&dialog->cancel_label);
     float confirm_width = get_hint_width(&dialog->confirm_label);
     layout.cancel_hint = (SDL_FRect){ right - cancel_width, hints_top, cancel_width, HINT_GLYPH_SIZE };
-    layout.confirm_hint = (SDL_FRect){ layout.cancel_hint.x - HINT_GAP - confirm_width, hints_top, confirm_width, HINT_GLYPH_SIZE };
+    float quick_right = dialog->content.is_cancel_hidden ? right : layout.cancel_hint.x - HINT_GAP;
+    float quick_width = dialog->content.is_quick_shown ? get_hint_width(&dialog->quick_label) : 0.0f;
+    layout.quick_hint = (SDL_FRect){ quick_right - quick_width, hints_top, quick_width, HINT_GLYPH_SIZE };
+    float confirm_right = dialog->content.is_quick_shown ? layout.quick_hint.x - HINT_GAP : quick_right;
+    layout.confirm_hint = (SDL_FRect){ confirm_right - confirm_width, hints_top, confirm_width, HINT_GLYPH_SIZE };
     return layout;
 }
 
@@ -84,12 +140,26 @@ static void render_texts(Dialog *dialog, Skin *skin) {
     SDL_Renderer *renderer = skin->renderer;
     const DialogContent *content = &dialog->content;
     int text_width = (int)content->width - PADDING * 2;
+    int header_width = content->header_image != NULL ? text_width - HEADER_IMAGE_SIZE - HEADER_IMAGE_GAP : text_width;
 
-    text_texture_set(&dialog->title, renderer, skin_get_font(skin, TITLE_FONT_SIZE, true), i18n_get(content->title), text_width);
+    const char *title = content->custom_title[0] != '\0' ? content->custom_title : i18n_get(content->title);
+    text_texture_set(&dialog->title, renderer, skin_get_font(skin, TITLE_FONT_SIZE, true), title, header_width);
+
+    text_texture_destroy(&dialog->subtitle);
+    if (content->subtitle[0] != '\0')
+        text_texture_set(&dialog->subtitle, renderer, skin_get_font(skin, SUBTITLE_FONT_SIZE, false), content->subtitle, header_width);
 
     text_texture_destroy(&dialog->message);
-    if (content->message != DIALOG_NO_TEXT)
-        text_texture_set(&dialog->message, renderer, skin_get_font(skin, MESSAGE_FONT_SIZE, false), i18n_get(content->message), text_width);
+    if (has_message(dialog)) {
+        const char *message = content->custom_message[0] != '\0' ? content->custom_message : i18n_get(content->message);
+        text_texture_set(&dialog->message, renderer, skin_get_font(skin, MESSAGE_FONT_SIZE, false), message, text_width);
+    }
+
+    text_texture_destroy(&dialog->warning);
+    if (content->warning[0] != '\0') {
+        int warning_width = text_width - WARNING_PADDING_X * 2 - WARNING_ICON_SIZE - WARNING_ICON_GAP;
+        text_texture_set(&dialog->warning, renderer, skin_get_font(skin, WARNING_FONT_SIZE, false), content->warning, warning_width);
+    }
 
     float items_height = 0.0f;
     for (int index = 0; index < content->item_count; index++) {
@@ -109,10 +179,19 @@ static void render_texts(Dialog *dialog, Skin *skin) {
     text_texture_set(&dialog->confirm_glyph, renderer, glyph_font, "A", 0);
     text_texture_set(&dialog->cancel_glyph, renderer, glyph_font, "B", 0);
     text_texture_set(&dialog->confirm_label, renderer, label_font, i18n_get(content->confirm_label), 0);
-    text_texture_set(&dialog->cancel_label, renderer, label_font, i18n_get(content->cancel_label), 0);
+    text_texture_destroy(&dialog->cancel_label);
+    if (!content->is_cancel_hidden) text_texture_set(&dialog->cancel_label, renderer, label_font, i18n_get(content->cancel_label), 0);
 
-    float height = PADDING + dialog->title.height + SECTION_GAP + HINT_GLYPH_SIZE + PADDING;
-    if (content->message != DIALOG_NO_TEXT) height += dialog->message.height + SECTION_GAP;
+    text_texture_destroy(&dialog->quick_glyph);
+    text_texture_destroy(&dialog->quick_label);
+    if (content->is_quick_shown) {
+        text_texture_set(&dialog->quick_glyph, renderer, glyph_font, "Y", 0);
+        text_texture_set(&dialog->quick_label, renderer, label_font, i18n_get(content->quick_label), 0);
+    }
+
+    float height = PADDING + get_header_height(dialog) + SECTION_GAP + HINT_GLYPH_SIZE + PADDING;
+    if (has_message(dialog)) height += dialog->message.height + SECTION_GAP;
+    if (content->warning[0] != '\0') height += get_warning_height(dialog) + SECTION_GAP;
     if (content->item_count > 0) height += items_height + SECTION_GAP;
 
     dialog->panel = (SDL_FRect){
@@ -148,7 +227,7 @@ static void move_focus(Dialog *dialog, int step) {
  * @return The same result, so that it can be returned at once.
  */
 static DialogResult play_result(DialogResult result) {
-    if (result == DIALOG_RESULT_CONFIRMED) sound_play(SOUND_EFFECT_CONFIRM);
+    if (result == DIALOG_RESULT_CONFIRMED || result == DIALOG_RESULT_QUICK) sound_play(SOUND_EFFECT_CONFIRM);
     if (result == DIALOG_RESULT_CANCELLED) sound_play(SOUND_EFFECT_BACK);
     return result;
 }
@@ -209,6 +288,47 @@ static void draw_item(const Dialog *dialog, Skin *skin, const Theme *theme, int 
     }
 }
 
+/**
+ * @brief Draws the header: the picture, then the title and its subtitle, centered beside it.
+ * @param dialog Dialog.
+ * @param skin Skin providing the renderer.
+ * @param theme Theme providing the colors.
+ * @param x Left of the header.
+ * @param y Top of the header.
+ */
+static void draw_header(const Dialog *dialog, Skin *skin, const Theme *theme, float x, float y) {
+    float height = get_header_height(dialog);
+    if (dialog->content.header_image != NULL) {
+        SDL_FRect image = { x, y + (height - HEADER_IMAGE_SIZE) / 2.0f, HEADER_IMAGE_SIZE, HEADER_IMAGE_SIZE };
+        SDL_RenderCopyF(skin->renderer, dialog->content.header_image, NULL, &image);
+        x += HEADER_IMAGE_SIZE + HEADER_IMAGE_GAP;
+    }
+
+    float text_height = dialog->title.height;
+    if (dialog->content.subtitle[0] != '\0') text_height += SUBTITLE_GAP + dialog->subtitle.height;
+
+    float text_y = y + (height - text_height) / 2.0f;
+    draw_text(skin->renderer, &dialog->title, x, text_y, theme->colors.text_primary);
+    if (dialog->content.subtitle[0] != '\0')
+        draw_text(skin->renderer, &dialog->subtitle, x, text_y + dialog->title.height + SUBTITLE_GAP, theme->colors.text_secondary);
+}
+
+/**
+ * @brief Draws the warning: a colored box with a warning sign and the text.
+ * @param dialog Dialog.
+ * @param skin Skin providing the shapes and icons.
+ * @param theme Theme providing the colors.
+ * @param rect Box of the warning.
+ */
+static void draw_warning(const Dialog *dialog, Skin *skin, const Theme *theme, SDL_FRect rect) {
+    draw_rounded_rect(skin, rect, THEME_RADIUS_INNER, theme->colors.warning_soft);
+
+    float x = rect.x + WARNING_PADDING_X;
+    float y = rect.y + WARNING_PADDING_Y;
+    draw_icon(skin, ICON_WARNING, WARNING_ICON_SIZE, x, y, theme->colors.warning);
+    draw_text(skin->renderer, &dialog->warning, x + WARNING_ICON_SIZE + WARNING_ICON_GAP, y, theme->colors.warning);
+}
+
 void dialog_open(Dialog *dialog, Skin *skin, const DialogContent *content, int focused_index) {
     dialog_close(dialog);
 
@@ -226,7 +346,9 @@ void dialog_open(Dialog *dialog, Skin *skin, const DialogContent *content, int f
 
 void dialog_close(Dialog *dialog) {
     text_texture_destroy(&dialog->title);
+    text_texture_destroy(&dialog->subtitle);
     text_texture_destroy(&dialog->message);
+    text_texture_destroy(&dialog->warning);
     for (int index = 0; index < DIALOG_MAX_ITEMS; index++) {
         text_texture_destroy(&dialog->item_texts[index].title);
         text_texture_destroy(&dialog->item_texts[index].subtitle);
@@ -236,6 +358,8 @@ void dialog_close(Dialog *dialog) {
     text_texture_destroy(&dialog->cancel_glyph);
     text_texture_destroy(&dialog->confirm_label);
     text_texture_destroy(&dialog->cancel_label);
+    text_texture_destroy(&dialog->quick_glyph);
+    text_texture_destroy(&dialog->quick_label);
     dialog->is_open = false;
 }
 
@@ -246,6 +370,7 @@ void dialog_refresh_texts(Dialog *dialog, Skin *skin) {
 DialogResult dialog_handle_actions(Dialog *dialog, uint32_t actions) {
     if (actions & (1u << ACTION_BACK)) return play_result(DIALOG_RESULT_CANCELLED);
     if (actions & (1u << ACTION_CONFIRM)) return play_result(DIALOG_RESULT_CONFIRMED);
+    if (dialog->content.is_quick_shown && (actions & (1u << ACTION_QUICK))) return play_result(DIALOG_RESULT_QUICK);
 
     if (actions & (1u << ACTION_UP)) move_focus(dialog, -1);
     if (actions & (1u << ACTION_DOWN)) move_focus(dialog, 1);
@@ -263,7 +388,11 @@ DialogResult dialog_handle_tap(Dialog *dialog, float x, float y) {
     confirm.h += HINT_TOUCH_PADDING * 2;
     cancel.y -= HINT_TOUCH_PADDING;
     cancel.h += HINT_TOUCH_PADDING * 2;
-    if (SDL_PointInFRect(&point, &cancel)) return play_result(DIALOG_RESULT_CANCELLED);
+    SDL_FRect quick = layout.quick_hint;
+    quick.y -= HINT_TOUCH_PADDING;
+    quick.h += HINT_TOUCH_PADDING * 2;
+    if (!dialog->content.is_cancel_hidden && SDL_PointInFRect(&point, &cancel)) return play_result(DIALOG_RESULT_CANCELLED);
+    if (dialog->content.is_quick_shown && SDL_PointInFRect(&point, &quick)) return play_result(DIALOG_RESULT_QUICK);
     if (SDL_PointInFRect(&point, &confirm)) return play_result(DIALOG_RESULT_CONFIRMED);
 
     // Touching outside the panel dismisses it, like B
@@ -296,14 +425,12 @@ void dialog_draw(const Dialog *dialog, Skin *skin, const Theme *theme) {
     draw_rounded_rect(skin, dialog->panel, THEME_RADIUS_PANEL, theme->colors.surface);
 
     float x = dialog->panel.x + PADDING;
-    float y = dialog->panel.y + PADDING;
-    draw_text(skin->renderer, &dialog->title, x, y, theme->colors.text_primary);
-    y += dialog->title.height + SECTION_GAP;
-
-    if (dialog->content.message != DIALOG_NO_TEXT)
-        draw_text(skin->renderer, &dialog->message, x, y, theme->colors.text_primary);
+    draw_header(dialog, skin, theme, x, dialog->panel.y + PADDING);
 
     DialogLayout layout = compute_layout(dialog);
+    if (has_message(dialog)) draw_text(skin->renderer, &dialog->message, x, layout.message_top, theme->colors.text_primary);
+    if (dialog->content.warning[0] != '\0') draw_warning(dialog, skin, theme, layout.warning);
+
     float row_y = layout.items_top;
     for (int index = 0; index < dialog->content.item_count; index++) {
         float height = get_item_height(&dialog->content.items[index]);
@@ -313,5 +440,6 @@ void dialog_draw(const Dialog *dialog, Skin *skin, const Theme *theme) {
     }
 
     draw_hint(skin, theme, layout.confirm_hint, &dialog->confirm_glyph, &dialog->confirm_label);
-    draw_hint(skin, theme, layout.cancel_hint, &dialog->cancel_glyph, &dialog->cancel_label);
+    if (dialog->content.is_quick_shown) draw_hint(skin, theme, layout.quick_hint, &dialog->quick_glyph, &dialog->quick_label);
+    if (!dialog->content.is_cancel_hidden) draw_hint(skin, theme, layout.cancel_hint, &dialog->cancel_glyph, &dialog->cancel_label);
 }

@@ -19,6 +19,9 @@
 /** Value of a text field that shows no text. */
 #define DIALOG_NO_TEXT STR_COUNT
 
+/** Longest text written by the caller of a dialog, terminator included. */
+#define DIALOG_TEXT_LENGTH 320
+
 /**
  * @brief One choice of a dialog.
  */
@@ -43,6 +46,20 @@ typedef struct {
     StringId confirm_label;
     StringId cancel_label;
     float width;
+    /** Texts written by the caller, such as a sentence holding a name: used instead of title and message when not empty. */
+    char custom_title[DIALOG_TEXT_LENGTH];
+    char custom_message[DIALOG_TEXT_LENGTH];
+    /** Secondary line under the title, empty for none. */
+    char subtitle[DIALOG_TEXT_LENGTH];
+    /** Warning shown in a colored box under the message, empty for none. */
+    char warning[DIALOG_TEXT_LENGTH];
+    /** Picture shown left of the title, such as an icon; not owned by the dialog. NULL for none. */
+    SDL_Texture *header_image;
+    /** Hides the B hint, for a dialog that only informs. B still closes it. */
+    bool is_cancel_hidden;
+    /** Shows a Y hint with this label, between A and B, when is_quick_shown is set. */
+    StringId quick_label;
+    bool is_quick_shown;
 } DialogContent;
 
 /**
@@ -52,7 +69,9 @@ typedef enum {
     DIALOG_RESULT_NONE,
     /** A was pressed: on a list, dialog_get_focused() gives the chosen item. */
     DIALOG_RESULT_CONFIRMED,
-    DIALOG_RESULT_CANCELLED
+    DIALOG_RESULT_CANCELLED,
+    /** Y was pressed, on a dialog that shows a Y hint. */
+    DIALOG_RESULT_QUICK
 } DialogResult;
 
 /**
@@ -71,10 +90,14 @@ typedef struct {
     DialogContent content;
     int focused_index;
     TextTexture title;
+    TextTexture subtitle;
     TextTexture message;
+    TextTexture warning;
     DialogItemTexts item_texts[DIALOG_MAX_ITEMS];
     TextTexture confirm_glyph;
     TextTexture cancel_glyph;
+    TextTexture quick_glyph;
+    TextTexture quick_label;
     TextTexture confirm_label;
     TextTexture cancel_label;
     /** Rectangle of the panel, computed when the texts are rendered. */

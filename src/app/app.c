@@ -153,6 +153,15 @@ static FooterLabels get_active_footer_labels(const App *app) {
  * @param app Application.
  * @return true while a dialog is open.
  */
+/**
+ * @brief Checks whether the active tab shows a page of its own, in place of the tab bar and its content.
+ * @param app Application.
+ * @return true while a page is open.
+ */
+static bool has_active_tab_page(const App *app) {
+    return get_active_tab(app) == APP_TAB_HOMEBREW && homebrew_tab_has_page(&app->homebrew_tab);
+}
+
 static bool is_active_tab_modal(const App *app) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_is_modal(&app->settings_tab);
@@ -345,8 +354,8 @@ static void app_handle_actions(App *app, uint32_t actions) {
         return;
     }
 
-    // A dialog keeps the focus until it is answered
-    if (is_active_tab_modal(app)) return;
+    // A dialog keeps the focus until it is answered, and a page until it is left
+    if (is_active_tab_modal(app) || has_active_tab_page(app)) return;
 
     if (actions & (1u << ACTION_PREVIOUS_TAB)) app_move_tab(app, -1);
     if (actions & (1u << ACTION_NEXT_TAB)) app_move_tab(app, 1);
@@ -371,7 +380,7 @@ static void app_handle_tap(App *app, float x, float y) {
         return;
     }
 
-    int delta = tab_bar_hit_test(&app->tab_bar, x, y);
+    int delta = has_active_tab_page(app) ? 0 : tab_bar_hit_test(&app->tab_bar, x, y);
     if (delta != 0) {
         app_move_tab(app, delta);
         return;
@@ -587,7 +596,7 @@ static void app_draw(App *app) {
 
     if (!app->is_screen_off) {
         header_draw(&app->header, &app->skin, &app->theme);
-        tab_bar_draw(&app->tab_bar, &app->skin, &app->theme);
+        if (!has_active_tab_page(app)) tab_bar_draw(&app->tab_bar, &app->skin, &app->theme);
 
         draw_content(app);
         footer_draw(&app->footer, &app->skin, &app->theme);

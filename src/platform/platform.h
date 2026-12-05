@@ -258,6 +258,45 @@ bool platform_reboot_to_hekate(void);
 bool platform_launch_homebrew(const char *path);
 
 /**
+ * @brief What a forwarder is made of, as the user set it.
+ */
+typedef struct {
+    /** Path of the homebrew as the console opens it ("sdmc:/switch/…"). */
+    const char *nro_path;
+    /** NACP of the homebrew, 0x4000 bytes. */
+    const uint8_t *nacp;
+    /** JPEG icon shown on the HOME menu. */
+    const uint8_t *icon;
+    size_t icon_size;
+    /** Name shown on the HOME menu, NULL or empty to keep the one of the homebrew. */
+    const char *name;
+    /** Arguments given to the homebrew after its path, NULL or empty for none. */
+    const char *arguments;
+    /** Shows the user selector of the console when the forwarder starts. */
+    bool is_user_selected_at_launch;
+} ForwarderRequest;
+
+/**
+ * @brief Installs a forwarder: a title on the HOME menu that opens a homebrew.
+ *
+ * Needs sigpatches on the console. Installing the same homebrew again replaces its forwarder.
+ *
+ * @param request What the forwarder is made of.
+ * @return true once the forwarder is on the HOME menu.
+ */
+bool platform_install_forwarder(const ForwarderRequest *request);
+
+/**
+ * @brief Shows the keyboard of the console to type a text, and waits for the user.
+ * @param guide Text shown in the empty field, describing what to type.
+ * @param initial Text the field starts with.
+ * @param out Buffer receiving the text typed.
+ * @param length Size of the buffer, terminator included.
+ * @return true if the user confirmed a text, false when cancelled or unavailable.
+ */
+bool platform_show_keyboard(const char *guide, const char *initial, char *out, size_t length);
+
+/**
  * @brief Gives access to the sound archive of the system menu, where the sound effects come from.
  * @param path Buffer receiving the path of the archive.
  * @param length Size of the buffer.

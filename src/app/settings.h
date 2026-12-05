@@ -11,6 +11,9 @@
 /** File of the config folder holding the favorite homebrews. */
 #define SETTINGS_FAVORITES_FILE_NAME "favorites.ini"
 
+/** File of the config folder holding the homebrews hidden from the grid. */
+#define SETTINGS_HIDDEN_FILE_NAME "hidden.ini"
+
 /** Longest delay accepted before the screen turns off, in seconds. */
 #define SETTINGS_MAX_SCREEN_OFF_DELAY 3600
 
@@ -19,6 +22,12 @@
 
 /** Longest path of a favorite homebrew, terminator included. */
 #define SETTINGS_FAVORITE_PATH_LENGTH 256
+
+/** Most homebrews that can be hidden. */
+#define SETTINGS_MAX_HIDDEN 64
+
+/** Longest path of a hidden homebrew, terminator included. */
+#define SETTINGS_HIDDEN_PATH_LENGTH 256
 
 /**
  * @brief Language chosen by the user.
@@ -56,6 +65,9 @@ typedef struct {
     /** Paths of the favorite homebrews, in the order they were added. */
     char favorites[SETTINGS_MAX_FAVORITES][SETTINGS_FAVORITE_PATH_LENGTH];
     int favorite_count;
+    /** Paths of the homebrews hidden from the grid, in the order they were hidden. */
+    char hidden[SETTINGS_MAX_HIDDEN][SETTINGS_HIDDEN_PATH_LENGTH];
+    int hidden_count;
 } Settings;
 
 /**
@@ -65,16 +77,16 @@ typedef struct {
 void settings_set_defaults(Settings *settings);
 
 /**
- * @brief Puts every setting back to its default value, keeping the favorites.
+ * @brief Puts every setting back to its default value, keeping the favorite and hidden homebrews.
  * @param settings Settings to reset.
  */
-void settings_reset_keeping_favorites(Settings *settings);
+void settings_reset_keeping_homebrews(Settings *settings);
 
 /**
  * @brief Compares two sets of settings.
  * @param first First set.
  * @param second Second set.
- * @return true if every setting and favorite is the same.
+ * @return true if every setting, favorite and hidden homebrew is the same.
  */
 bool settings_equals(const Settings *first, const Settings *second);
 
@@ -95,6 +107,22 @@ bool settings_is_favorite(const Settings *settings, const char *path);
 bool settings_toggle_favorite(Settings *settings, const char *path);
 
 /**
+ * @brief Checks whether a homebrew is hidden from the grid.
+ * @param settings Settings holding the hidden homebrews.
+ * @param path Path of the homebrew.
+ * @return true if the homebrew is hidden.
+ */
+bool settings_is_hidden(const Settings *settings, const char *path);
+
+/**
+ * @brief Hides a homebrew from the grid, or shows it again when it already is hidden.
+ * @param settings Settings holding the hidden homebrews.
+ * @param path Path of the homebrew.
+ * @return true if the homebrew is hidden afterwards.
+ */
+bool settings_toggle_hidden(Settings *settings, const char *path);
+
+/**
  * @brief Gets the name of a tab, as written in the settings file.
  * @param tab Tab.
  * @return The name.
@@ -108,21 +136,21 @@ const char *settings_get_tab_name(AppTab tab);
 void settings_log(const Settings *settings);
 
 /**
- * @brief Writes to the log each setting that differs, favorites excepted (the homebrew tab logs them).
+ * @brief Writes to the log each setting that differs, favorite and hidden homebrews excepted (the homebrew tab logs them).
  * @param before Settings before the change.
  * @param after Settings after the change.
  */
 void settings_log_changes(const Settings *before, const Settings *after);
 
 /**
- * @brief Reads the settings file and the favorites file. Missing or invalid values keep their defaults.
+ * @brief Reads the settings file, the favorites file and the hidden file. Missing or invalid values keep their defaults.
  * @param settings Settings to fill.
  * @return true if the file was read, false if it does not exist yet or cannot be opened.
  */
 bool settings_load(Settings *settings);
 
 /**
- * @brief Writes the settings file and the favorites file, creating their folder if needed.
+ * @brief Writes the settings file, the favorites file and the hidden file, creating their folder if needed.
  *
  * Each file is first written next to the old one, then swapped in, so that a crash never leaves it half written.
  *

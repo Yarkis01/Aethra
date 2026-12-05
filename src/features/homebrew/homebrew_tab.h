@@ -21,6 +21,8 @@ typedef struct {
     /** Index of the homebrew in the library. */
     int app_index;
     bool is_favorite;
+    /** Hidden from the grid: listed in the folded section at its end. */
+    bool is_hidden;
     /** Icon of the .nro, NULL until loaded or when it has none. */
     SDL_Texture *icon;
     bool is_icon_loaded;
@@ -61,10 +63,15 @@ typedef enum {
  */
 typedef struct {
     HomebrewLibrary library;
-    /** Favorites first, then the others, both in alphabetical order. */
+    /** Favorites first, then the others, then the hidden homebrews, each group in alphabetical order. */
     HomebrewTile tiles[HOMEBREW_MAX_APPS];
     int tile_count;
+    /** Favorites shown in the grid, hidden ones excepted. */
     int favorite_count;
+    int hidden_count;
+    /** Whether the section of the hidden homebrews shows them, or only its title. */
+    bool is_hidden_open;
+    /** Focused tile, or tile_count when the title of the hidden section has the focus. */
     int focused_index;
     /** Vertical scroll of the grid, animated toward scroll_target. */
     float scroll;
@@ -90,6 +97,10 @@ typedef struct {
     TextTexture favorites_count;
     TextTexture all_title;
     TextTexture all_count;
+    TextTexture hidden_title;
+    TextTexture hidden_count_text;
+    /** Shown in the strip under the grid while the title of the hidden section has the focus. */
+    TextTexture hidden_hint;
     TextTexture empty_title;
     TextTexture empty_message;
     HomebrewDetailTexts details;

@@ -33,6 +33,14 @@
 #define SECTION_HEADER_GAP 12
 #define SECTION_GAP 22
 #define SECTION_COUNT_GAP 10
+#define HIDDEN_CHEVRON_SIZE 18
+#define HIDDEN_CHEVRON_GAP 8
+/** Room between the title of the hidden section and its focus outline. */
+#define HIDDEN_FOCUS_PADDING_X 4
+#define HIDDEN_FOCUS_PADDING_Y 1
+/** Hidden homebrews are drawn faded, to tell them from the others, except the focused one. */
+#define HIDDEN_OPACITY 0.45f
+#define HIDDEN_HINT_ICON_SIZE 22
 
 /** Size of the focused tile, relative to the others. */
 #define FOCUS_SCALE 1.08f
@@ -97,8 +105,19 @@ typedef enum {
     MENU_CHOICE_LAUNCH,
     MENU_CHOICE_FAVORITE,
     MENU_CHOICE_FORWARDER,
+    MENU_CHOICE_HIDE,
     MENU_CHOICE_COUNT
 } MenuChoice;
+
+/**
+ * @brief Sections of the grid, from top to bottom.
+ */
+typedef enum {
+    GRID_SECTION_FAVORITES,
+    GRID_SECTION_ALL,
+    GRID_SECTION_HIDDEN,
+    GRID_SECTION_COUNT
+} GridSection;
 
 /** Library used by the sort comparison, which qsort gives no context to. */
 static const HomebrewLibrary *s_sort_library = NULL;
@@ -107,9 +126,11 @@ static const HomebrewLibrary *s_sort_library = NULL;
  * @brief Positions of the grid, in content coordinates (0 is the top of the grid, before scrolling).
  */
 typedef struct {
-    SDL_FPoint tiles[HOMEBREW_MAX_APPS];
+    /** Position of each tile, then of the title of the hidden section, which takes the focus like a tile. */
+    SDL_FPoint tiles[HOMEBREW_MAX_APPS + 1];
     float favorites_header_y;
     float all_header_y;
+    float hidden_header_y;
     float height;
 } GridLayout;
 
@@ -124,7 +145,7 @@ static const HomebrewApp *get_app(const HomebrewTab *tab, const HomebrewTile *ti
 }
 
 /**
- * @brief Orders favorites before the others, then by name.
+ * @brief Orders hidden homebrews last, favorites before the others, then by name.
  * @param first First tile.
  * @param second Second tile.
  * @return Negative, zero or positive, like strcmp.
@@ -132,13 +153,14 @@ static const HomebrewApp *get_app(const HomebrewTab *tab, const HomebrewTile *ti
 static int compare_tiles(const void *first, const void *second) {
     const HomebrewTile *a = first;
     const HomebrewTile *b = second;
+    if (a->is_hidden != b->is_hidden) return a->is_hidden ? 1 : -1;
     if (a->is_favorite != b->is_favorite) return a->is_favorite ? -1 : 1;
 
     return SDL_strcasecmp(s_sort_library->apps[a->app_index].name, s_sort_library->apps[b->app_index].name);
 }
 
 /**
- * @brief Sorts the tiles and counts the favorites.
+ * @brief Sorts the tiles and counts the favorites and the hidden homebrews.
  * @param tab Tab.
  */
 static void sort_tiles(HomebrewTab *tab) {
@@ -147,9 +169,73 @@ static void sort_tiles(HomebrewTab *tab) {
     s_sort_library = NULL;
 
     tab->favorite_count = 0;
+    tab->hidden_count = 0;
     for (int index = 0; index < tab->tile_count; index++) {
-        if (tab->tiles[index].is_favorite) tab->favorite_count++;
+        if (tab->tiles[index].is_hidden) tab->hidden_count++;
+        else if (tab->tiles[index].is_favorite) tab->favorite_count++;
     }
+
+    if (tab->hidden_count == 0) tab->is_hidden_open = false;
+}
+
+/**
+ * @brief Counts the homebrews shown in the grid, outside the hidden section.
+ * @param tab Tab.
+ * @return The count; the hidden tiles follow them.
+ */
+static int get_shown_count(const HomebrewTab *tab) {
+    return tab->tile_count - tab->hidden_count;
+}
+
+/**
+ * @brief Tells whether the title of the hidden section has the focus.
+ * @param tab Tab.
+ * @return true when it has.
+ */
+static bool is_hidden_header_focused(const HomebrewTab *tab) {
+    return tab->hidden_count > 0 && tab->focused_index == tab->tile_count;
+}
+
+/**
+ * @brief Tells whether the focus can go to a tile, or to the title of the hidden section (index tile_count).
+ * @param tab Tab.
+ * @param index Index to check.
+ * @return true when it can.
+ */
+static bool is_focusable(const HomebrewTab *tab, int index) {
+    if (index < 0 || index > tab->tile_count) return false;
+    if (index < get_shown_count(tab)) return true;
+    if (index == tab->tile_count) return tab->hidden_count > 0;
+
+    return tab->is_hidden_open;
+}
+
+/**
+ * @brief Gets the place of a focus index in reading order: shown tiles, title of the hidden section, hidden tiles.
+ * @param tab Tab.
+ * @param index Focus index.
+ * @return The place.
+ */
+static int get_reading_place(const HomebrewTab *tab, int index) {
+    int shown_count = get_shown_count(tab);
+    if (index < shown_count) return index;
+    if (index == tab->tile_count) return shown_count;
+
+    return index + 1;
+}
+
+/**
+ * @brief Finds the focus index next to the focused one in reading order, for the left and right buttons.
+ * @param tab Tab.
+ * @param step -1 for the previous one, 1 for the next one.
+ * @return The index, or -1 when there is none in that direction.
+ */
+static int find_reading_neighbour(const HomebrewTab *tab, int step) {
+    int place = get_reading_place(tab, tab->focused_index) + step;
+    int shown_count = get_shown_count(tab);
+    int index = place < shown_count ? place : (place == shown_count ? tab->tile_count : place - 1);
+
+    return is_focusable(tab, index) ? index : -1;
 }
 
 /**
@@ -194,16 +280,26 @@ static bool is_self(const HomebrewApp *app) {
  */
 static void compute_layout(const HomebrewTab *tab, GridLayout *layout) {
     float y = 0.0f;
-    layout->favorites_header_y = 0.0f;
-    layout->all_header_y = 0.0f;
+    float *header_ys[GRID_SECTION_COUNT] = { &layout->favorites_header_y, &layout->all_header_y, &layout->hidden_header_y };
+    for (int section = 0; section < GRID_SECTION_COUNT; section++) *header_ys[section] = 0.0f;
 
-    const int starts[2] = { 0, tab->favorite_count };
-    const int ends[2] = { tab->favorite_count, tab->tile_count };
-    for (int section = 0; section < 2; section++) {
+    int shown_count = get_shown_count(tab);
+    const int starts[GRID_SECTION_COUNT] = { 0, tab->favorite_count, shown_count };
+    const int ends[GRID_SECTION_COUNT] = { tab->favorite_count, shown_count, tab->tile_count };
+    for (int section = 0; section < GRID_SECTION_COUNT; section++) {
         if (starts[section] >= ends[section]) continue;
 
-        if (section == 0) layout->favorites_header_y = y;
-        else layout->all_header_y = y;
+        *header_ys[section] = y;
+        if (section == GRID_SECTION_HIDDEN) {
+            layout->tiles[tab->tile_count] = (SDL_FPoint){ LAYOUT_SCREEN_MARGIN, y };
+
+            // Folded, the section is only its title; its tiles stay on it, never drawn nor focused
+            if (!tab->is_hidden_open) {
+                for (int index = starts[section]; index < ends[section]; index++) layout->tiles[index] = layout->tiles[tab->tile_count];
+                y += SECTION_HEADER_HEIGHT + SECTION_GAP;
+                continue;
+            }
+        }
 
         float rows_top = y + SECTION_HEADER_HEIGHT + SECTION_HEADER_GAP;
         for (int index = starts[section]; index < ends[section]; index++) {
@@ -248,12 +344,17 @@ static void follow_focus(HomebrewTab *tab) {
     GridLayout layout;
     compute_layout(tab, &layout);
     SDL_FPoint focused = layout.tiles[tab->focused_index];
-    bool is_favorite = tab->focused_index < tab->favorite_count;
-    float header_y = is_favorite ? layout.favorites_header_y : layout.all_header_y;
+    float header_y = layout.hidden_header_y;
+    if (tab->focused_index < tab->favorite_count) header_y = layout.favorites_header_y;
+    else if (tab->focused_index < get_shown_count(tab)) header_y = layout.all_header_y;
     bool is_first_row = focused.y <= header_y + SECTION_HEADER_HEIGHT + SECTION_HEADER_GAP;
 
     float top = is_first_row ? header_y : focused.y;
     float bottom = focused.y + ROW_HEIGHT;
+    if (is_hidden_header_focused(tab)) {
+        // Once unfolded, the first row of the section comes into view with its title
+        bottom = header_y + SECTION_HEADER_HEIGHT + (tab->is_hidden_open ? SECTION_HEADER_GAP + ROW_HEIGHT : 0.0f);
+    }
     if (top < tab->scroll_target) tab->scroll_target = top;
     if (bottom > tab->scroll_target + VIEW_HEIGHT) tab->scroll_target = bottom - VIEW_HEIGHT;
 
@@ -267,7 +368,7 @@ static void follow_focus(HomebrewTab *tab) {
  * @param skin Skin providing the fonts.
  */
 static void render_details(HomebrewTab *tab, Skin *skin) {
-    if (tab->tile_count == 0) return;
+    if (tab->tile_count == 0 || is_hidden_header_focused(tab)) return;
 
     const HomebrewApp *app = get_app(tab, &tab->tiles[tab->focused_index]);
     SDL_Renderer *renderer = skin->renderer;
@@ -304,8 +405,13 @@ static void render_headers(HomebrewTab *tab, Skin *skin) {
     text_texture_set(&tab->favorites_count, renderer, count_font, count, 0);
 
     text_texture_set(&tab->all_title, renderer, title_font, i18n_get(STR_HOMEBREW_ALL), 0);
-    snprintf(count, sizeof(count), "%d", tab->tile_count - tab->favorite_count);
+    snprintf(count, sizeof(count), "%d", get_shown_count(tab) - tab->favorite_count);
     text_texture_set(&tab->all_count, renderer, count_font, count, 0);
+
+    text_texture_set(&tab->hidden_title, renderer, title_font, i18n_get(STR_HOMEBREW_HIDDEN), 0);
+    snprintf(count, sizeof(count), "%d", tab->hidden_count);
+    text_texture_set(&tab->hidden_count_text, renderer, count_font, count, 0);
+    text_texture_set(&tab->hidden_hint, renderer, skin_get_font(skin, DETAIL_FONT_SIZE, false), i18n_get(STR_HOMEBREW_HIDDEN_HINT), 0);
 
     text_texture_set(&tab->empty_title, renderer, skin_get_font(skin, EMPTY_TITLE_FONT_SIZE, true), i18n_get(STR_HOMEBREW_EMPTY_TITLE), 0);
     text_texture_set(&tab->empty_message, renderer, skin_get_font(skin, EMPTY_MESSAGE_FONT_SIZE, false), i18n_get(STR_HOMEBREW_EMPTY_MESSAGE), 0);
@@ -319,7 +425,7 @@ static void render_headers(HomebrewTab *tab, Skin *skin) {
  * @return false when there is no such tile, or when it already has the focus.
  */
 static bool focus_tile(HomebrewTab *tab, Skin *skin, int index) {
-    if (index < 0 || index >= tab->tile_count || index == tab->focused_index) return false;
+    if (!is_focusable(tab, index) || index == tab->focused_index) return false;
 
     tab->focused_index = index;
     render_details(tab, skin);
@@ -349,9 +455,11 @@ static int find_vertical_neighbour(const HomebrewTab *tab, int step) {
     compute_layout(tab, &layout);
     SDL_FPoint current = layout.tiles[tab->focused_index];
 
-    // The neighbouring row is the closest row strictly above or below
+    // The neighbouring row is the closest row strictly above or below; the title of the hidden section is a row of its own
     float row_y = step < 0 ? -INFINITY : INFINITY;
-    for (int index = 0; index < tab->tile_count; index++) {
+    for (int index = 0; index <= tab->tile_count; index++) {
+        if (!is_focusable(tab, index)) continue;
+
         float y = layout.tiles[index].y;
         if (step < 0 && y < current.y && y > row_y) row_y = y;
         if (step > 0 && y > current.y && y < row_y) row_y = y;
@@ -361,9 +469,9 @@ static int find_vertical_neighbour(const HomebrewTab *tab, int step) {
 
     int best = tab->focused_index;
     float best_distance = INFINITY;
-    for (int index = 0; index < tab->tile_count; index++) {
+    for (int index = 0; index <= tab->tile_count; index++) {
         SDL_FPoint position = layout.tiles[index];
-        if (position.y != row_y) continue;
+        if (!is_focusable(tab, index) || position.y != row_y) continue;
 
         float distance = fabsf(position.x - current.x);
         if (distance < best_distance) {
@@ -508,7 +616,7 @@ static void install_focused_forwarder(HomebrewTab *tab, TabContext *context) {
  * @param context Shared resources and settings.
  */
 static void toggle_focused_favorite(HomebrewTab *tab, TabContext *context) {
-    if (tab->tile_count == 0) return;
+    if (tab->tile_count == 0 || is_hidden_header_focused(tab)) return;
 
     HomebrewTile *tile = &tab->tiles[tab->focused_index];
     int app_index = tile->app_index;
@@ -523,6 +631,83 @@ static void toggle_focused_favorite(HomebrewTab *tab, TabContext *context) {
     }
 
     render_headers(tab, context->skin);
+    follow_focus(tab);
+}
+
+/**
+ * @brief Finds the homebrew next to a tile in its group, shown or hidden: the following one, else the previous one.
+ * @param tab Tab.
+ * @param index Tile.
+ * @return Index of the homebrew in the library, or -1 when the tile is alone in its group.
+ */
+static int find_group_neighbour(const HomebrewTab *tab, int index) {
+    bool is_hidden = tab->tiles[index].is_hidden;
+    const int candidates[2] = { index + 1, index - 1 };
+    for (int candidate = 0; candidate < 2; candidate++) {
+        int neighbour = candidates[candidate];
+        if (neighbour >= 0 && neighbour < tab->tile_count && tab->tiles[neighbour].is_hidden == is_hidden) return tab->tiles[neighbour].app_index;
+    }
+
+    return -1;
+}
+
+/**
+ * @brief Finds the tile of a homebrew.
+ * @param tab Tab.
+ * @param app_index Index of the homebrew in the library.
+ * @return Index of the tile, or -1 when there is none.
+ */
+static int find_tile(const HomebrewTab *tab, int app_index) {
+    for (int index = 0; index < tab->tile_count; index++) {
+        if (tab->tiles[index].app_index == app_index) return index;
+    }
+
+    return -1;
+}
+
+/**
+ * @brief Hides the focused homebrew, or shows it again, then reorders the grid.
+ *
+ * The focus stays in place, on the next homebrew of the group, so that several can be hidden in a row.
+ *
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void toggle_focused_hidden(HomebrewTab *tab, TabContext *context) {
+    HomebrewTile *tile = &tab->tiles[tab->focused_index];
+    const char *path = get_app(tab, tile)->display_path;
+    bool was_hidden = tile->is_hidden;
+    // Looked for before the change, among the homebrews of the group it leaves
+    int neighbour = find_group_neighbour(tab, tab->focused_index);
+    tile->is_hidden = settings_toggle_hidden(context->settings, path);
+    if (tile->is_hidden == was_hidden) {
+        LOG_WARN("Cannot hide %s: %d homebrews are hidden already", path, SETTINGS_MAX_HIDDEN);
+        sound_play(SOUND_EFFECT_ERROR);
+        return;
+    }
+
+    LOG_INFO("Homebrew %s: %s", tile->is_hidden ? "hidden" : "shown again", path);
+    sound_play(SOUND_EFFECT_CONFIRM);
+    int app_index = tile->app_index;
+    sort_tiles(tab);
+
+    // Alone in its group, a hidden homebrew leaves the focus on the title of its section, a shown one keeps it
+    if (neighbour >= 0) tab->focused_index = find_tile(tab, neighbour);
+    else if (was_hidden) tab->focused_index = find_tile(tab, app_index);
+    else tab->focused_index = tab->tile_count;
+
+    render_headers(tab, context->skin);
+    render_details(tab, context->skin);
+    follow_focus(tab);
+}
+
+/**
+ * @brief Unfolds the section of the hidden homebrews, or folds it.
+ * @param tab Tab.
+ */
+static void toggle_hidden_section(HomebrewTab *tab) {
+    tab->is_hidden_open = !tab->is_hidden_open;
+    sound_play(tab->is_hidden_open ? SOUND_EFFECT_TOGGLE_ON : SOUND_EFFECT_TOGGLE_OFF);
     follow_focus(tab);
 }
 
@@ -559,6 +744,13 @@ static void open_menu(HomebrewTab *tab, TabContext *context) {
         can_install_forwarder(app),
         false,
     };
+    content.items[MENU_CHOICE_HIDE] = (DialogItem){
+        tile->is_hidden ? ICON_EYE : ICON_EYE_OFF,
+        tile->is_hidden ? STR_HINT_UNHIDE : STR_HINT_HIDE,
+        DIALOG_NO_TEXT,
+        true,
+        false,
+    };
     snprintf(content.custom_title, sizeof(content.custom_title), "%s", app->name);
     if (app->version[0] != '\0') snprintf(content.subtitle, sizeof(content.subtitle), i18n_get(STR_HOMEBREW_VERSION_LINE), app->version);
 
@@ -593,12 +785,9 @@ static TabRequest handle_menu_result(HomebrewTab *tab, TabContext *context, Dial
     }
 
     if (choice == MENU_CHOICE_LAUNCH) return launch_focused(tab, context);
-    if (choice == MENU_CHOICE_FORWARDER) {
-        open_forwarder_confirmation(tab, context);
-        return TAB_REQUEST_NONE;
-    }
-
-    toggle_focused_favorite(tab, context);
+    if (choice == MENU_CHOICE_FORWARDER) open_forwarder_confirmation(tab, context);
+    if (choice == MENU_CHOICE_FAVORITE) toggle_focused_favorite(tab, context);
+    if (choice == MENU_CHOICE_HIDE) toggle_focused_hidden(tab, context);
     return TAB_REQUEST_NONE;
 }
 
@@ -664,21 +853,52 @@ static void draw_section_header(Skin *skin, const Theme *theme, const TextTextur
 }
 
 /**
+ * @brief Gets the area of the title of the hidden section: title, count and chevron.
+ * @param tab Tab.
+ * @param y Top of the section, on screen.
+ * @return The area.
+ */
+static SDL_FRect get_hidden_header_rect(const HomebrewTab *tab, float y) {
+    float width = tab->hidden_title.width + SECTION_COUNT_GAP + tab->hidden_count_text.width + HIDDEN_CHEVRON_GAP + HIDDEN_CHEVRON_SIZE;
+    return (SDL_FRect){ LAYOUT_SCREEN_MARGIN, y, width, SECTION_HEADER_HEIGHT };
+}
+
+/**
+ * @brief Draws the title of the hidden section, with a chevron that tells whether it is unfolded.
+ * @param tab Tab.
+ * @param skin Skin providing the fonts and the icons.
+ * @param theme Theme providing the colors.
+ * @param y Top of the section, on screen.
+ */
+static void draw_hidden_header(const HomebrewTab *tab, Skin *skin, const Theme *theme, float y) {
+    draw_section_header(skin, theme, &tab->hidden_title, &tab->hidden_count_text, y);
+
+    SDL_FRect area = get_hidden_header_rect(tab, y);
+    IconId chevron = tab->is_hidden_open ? ICON_CHEVRON_DOWN : ICON_CHEVRON_RIGHT;
+    float chevron_y = y + SECTION_HEADER_HEIGHT - tab->hidden_title.height / 2.0f - HIDDEN_CHEVRON_SIZE / 2.0f;
+    draw_icon(skin, chevron, HIDDEN_CHEVRON_SIZE, area.x + area.w - HIDDEN_CHEVRON_SIZE, chevron_y, theme->colors.text_secondary);
+}
+
+/**
  * @brief Draws the icon of a homebrew, or its colored initials when it has none.
  * @param tile Tile of the homebrew.
  * @param skin Skin providing the shapes.
  * @param rect Square of the icon.
  * @param radius Radius of the corners of the colored square.
  * @param monogram Initials to center on the colored square.
+ * @param opacity Opacity of the icon, 1 for opaque.
  */
-static void draw_icon_square(const HomebrewTile *tile, Skin *skin, SDL_FRect rect, int radius, const TextTexture *monogram) {
+static void draw_icon_square(const HomebrewTile *tile, Skin *skin, SDL_FRect rect, int radius, const TextTexture *monogram, float opacity) {
     if (tile->icon != NULL) {
+        // The texture is shared with the menu header, which draws it opaque
+        SDL_SetTextureAlphaMod(tile->icon, (Uint8)(opacity * 0xFF));
         SDL_RenderCopyF(skin->renderer, tile->icon, NULL, &rect);
+        SDL_SetTextureAlphaMod(tile->icon, 0xFF);
         return;
     }
 
-    draw_rounded_rect(skin, rect, radius, tile->color);
-    SDL_Color white = { 0xFF, 0xFF, 0xFF, 0xFF };
+    draw_rounded_rect(skin, rect, radius, draw_fade(tile->color, opacity));
+    SDL_Color white = draw_fade((SDL_Color){ 0xFF, 0xFF, 0xFF, 0xFF }, opacity);
     draw_text(skin->renderer, monogram, rect.x + (rect.w - monogram->width) / 2.0f, rect.y + (rect.h - monogram->height) / 2.0f, white);
 }
 
@@ -694,8 +914,17 @@ static void draw_details(const HomebrewTab *tab, Skin *skin, const Theme *theme)
     draw_rounded_rect(skin, strip, THEME_RADIUS_PANEL, theme->colors.surface);
 
     float center_y = strip.y + strip.h / 2.0f;
+    if (is_hidden_header_focused(tab)) {
+        // The title of the hidden section describes no homebrew: the strip tells how to show one again
+        float icon_x = strip.x + DETAIL_PADDING_X + 4;
+        draw_icon(skin, ICON_EYE_OFF, HIDDEN_HINT_ICON_SIZE, icon_x, center_y - HIDDEN_HINT_ICON_SIZE / 2.0f, theme->colors.text_secondary);
+        float text_x = icon_x + icons_get_width(ICON_EYE_OFF, HIDDEN_HINT_ICON_SIZE) + DETAIL_ICON_GAP;
+        draw_text(skin->renderer, &tab->hidden_hint, text_x, center_y - tab->hidden_hint.height / 2.0f, theme->colors.text_secondary);
+        return;
+    }
+
     SDL_FRect icon = { strip.x + DETAIL_PADDING_X + 4, center_y - DETAIL_ICON_SIZE / 2.0f, DETAIL_ICON_SIZE, DETAIL_ICON_SIZE };
-    draw_icon_square(&tab->tiles[tab->focused_index], skin, icon, THEME_RADIUS_ICON_SMALL, &details->monogram);
+    draw_icon_square(&tab->tiles[tab->focused_index], skin, icon, THEME_RADIUS_ICON_SMALL, &details->monogram, 1.0f);
 
     float text_x = icon.x + DETAIL_ICON_SIZE + DETAIL_ICON_GAP;
     float block_height = details->name.height + DETAIL_LINE_GAP + details->author.height;
@@ -741,13 +970,22 @@ void homebrew_tab_init(HomebrewTab *tab, TabContext *context) {
         HomebrewTile *tile = &tab->tiles[tab->tile_count];
         tile->app_index = index;
         tile->is_favorite = settings_is_favorite(context->settings, app->display_path);
+        tile->is_hidden = settings_is_hidden(context->settings, app->display_path);
         tile->color = pick_color(app->name);
         tile->scale = 1.0f;
         tab->tile_count++;
     }
 
     sort_tiles(tab);
-    LOG_INFO("%d homebrew(s) found in %u ms, %d favorite(s)", tab->tile_count, SDL_GetTicks() - scan_start, tab->favorite_count);
+    // When every homebrew is hidden, the title of their section is all there is to focus
+    if (get_shown_count(tab) == 0) tab->focused_index = tab->tile_count;
+    LOG_INFO(
+        "%d homebrew(s) found in %u ms, %d favorite(s), %d hidden",
+        tab->tile_count,
+        SDL_GetTicks() - scan_start,
+        tab->favorite_count,
+        tab->hidden_count
+    );
     homebrew_tab_refresh_texts(tab, context);
 }
 
@@ -766,6 +1004,9 @@ void homebrew_tab_destroy(HomebrewTab *tab) {
     text_texture_destroy(&tab->favorites_count);
     text_texture_destroy(&tab->all_title);
     text_texture_destroy(&tab->all_count);
+    text_texture_destroy(&tab->hidden_title);
+    text_texture_destroy(&tab->hidden_count_text);
+    text_texture_destroy(&tab->hidden_hint);
     text_texture_destroy(&tab->empty_title);
     text_texture_destroy(&tab->empty_message);
     text_texture_destroy(&tab->details.name);
@@ -891,10 +1132,15 @@ TabRequest homebrew_tab_handle_actions(HomebrewTab *tab, TabContext *context, ui
     if (tab->tile_count == 0) return TAB_REQUEST_NONE;
 
     Skin *skin = context->skin;
-    if (actions & (1u << ACTION_LEFT)) move_focus(tab, skin, tab->focused_index - 1);
-    if (actions & (1u << ACTION_RIGHT)) move_focus(tab, skin, tab->focused_index + 1);
+    if (actions & (1u << ACTION_LEFT)) move_focus(tab, skin, find_reading_neighbour(tab, -1));
+    if (actions & (1u << ACTION_RIGHT)) move_focus(tab, skin, find_reading_neighbour(tab, 1));
     if (actions & (1u << ACTION_UP)) move_focus(tab, skin, find_vertical_neighbour(tab, -1));
     if (actions & (1u << ACTION_DOWN)) move_focus(tab, skin, find_vertical_neighbour(tab, 1));
+    if (is_hidden_header_focused(tab)) {
+        if (actions & (1u << ACTION_CONFIRM)) toggle_hidden_section(tab);
+        return TAB_REQUEST_NONE;
+    }
+
     if (actions & (1u << ACTION_QUICK)) toggle_focused_favorite(tab, context);
     if (actions & (1u << ACTION_MENU)) open_menu(tab, context);
     if (actions & (1u << ACTION_CONFIRM)) return launch_focused(tab, context);
@@ -920,7 +1166,17 @@ TabRequest homebrew_tab_handle_tap(HomebrewTab *tab, TabContext *context, float 
     float origin_y = get_origin_y(tab);
     SDL_FPoint point = { x, y };
 
+    // The whole row of the hidden title answers, so that it is easy to touch; one tap folds or unfolds it
+    SDL_FRect header = { LAYOUT_SCREEN_MARGIN, layout.hidden_header_y + origin_y, LAYOUT_CONTENT_WIDTH, SECTION_HEADER_HEIGHT + SECTION_HEADER_GAP };
+    if (tab->hidden_count > 0 && SDL_PointInFRect(&point, &header)) {
+        focus_tile(tab, context->skin, tab->tile_count);
+        toggle_hidden_section(tab);
+        return TAB_REQUEST_NONE;
+    }
+
     for (int index = 0; index < tab->tile_count; index++) {
+        if (!is_focusable(tab, index)) continue;
+
         // The name under an icon belongs to its tile
         SDL_FRect rect = { layout.tiles[index].x, layout.tiles[index].y + origin_y, CELL_SIZE, ROW_HEIGHT };
         if (!SDL_PointInFRect(&point, &rect)) continue;
@@ -947,6 +1203,10 @@ FooterLabels homebrew_tab_get_footer_labels(const HomebrewTab *tab) {
     if (tab->icon_picker.is_open) return icon_picker_get_footer_labels();
     if (tab->forwarder_page.is_open) return forwarder_page_get_footer_labels();
     if (tab->tile_count == 0) return (FooterLabels){ FOOTER_NO_LABEL, FOOTER_NO_LABEL, FOOTER_NO_LABEL, FOOTER_NO_LABEL };
+    if (is_hidden_header_focused(tab)) {
+        StringId toggle = tab->is_hidden_open ? STR_HINT_FOLD : STR_HINT_UNFOLD;
+        return (FooterLabels){ toggle, FOOTER_NO_LABEL, FOOTER_NO_LABEL, FOOTER_NO_LABEL };
+    }
 
     bool is_favorite = tab->tiles[tab->focused_index].is_favorite;
     StringId favorite = is_favorite ? STR_HINT_REMOVE_FAVORITE : STR_HINT_ADD_FAVORITE;
@@ -979,27 +1239,42 @@ void homebrew_tab_draw(const HomebrewTab *tab, TabContext *context) {
 
     if (tab->favorite_count > 0)
         draw_section_header(skin, theme, &tab->favorites_title, &tab->favorites_count, origin_y + layout.favorites_header_y);
-    if (tab->favorite_count < tab->tile_count)
+    if (tab->favorite_count < get_shown_count(tab))
         draw_section_header(skin, theme, &tab->all_title, &tab->all_count, origin_y + layout.all_header_y);
+    if (tab->hidden_count > 0) draw_hidden_header(tab, skin, theme, origin_y + layout.hidden_header_y);
 
     for (int index = 0; index < tab->tile_count; index++) {
+        if (!is_focusable(tab, index)) continue;
+
         float x = layout.tiles[index].x;
         float y = layout.tiles[index].y + origin_y;
         if (y > LAYOUT_CONTENT_TOP + GRID_AREA_HEIGHT || y + ROW_HEIGHT < LAYOUT_CONTENT_TOP) continue;
 
         const HomebrewTile *tile = &tab->tiles[index];
         bool is_focused = index == tab->focused_index;
+        float opacity = tile->is_hidden && !is_focused ? HIDDEN_OPACITY : 1.0f;
         int radius = (int)(THEME_RADIUS_ICON * tile->scale + 0.5f);
-        draw_icon_square(tile, skin, get_scaled_square(x, y, tile->scale), radius, &tile->monogram);
+        draw_icon_square(tile, skin, get_scaled_square(x, y, tile->scale), radius, &tile->monogram, opacity);
 
         // The name moves down with the bottom of the grown icon
         float name_y = y + CELL_SIZE * (1.0f + tile->scale) / 2.0f + NAME_GAP;
-        draw_text(skin->renderer, &tile->name, x, name_y, is_focused ? theme->colors.text_primary : theme->colors.text_secondary);
+        SDL_Color name_color = is_focused ? theme->colors.text_primary : theme->colors.text_secondary;
+        draw_text(skin->renderer, &tile->name, x, name_y, draw_fade(name_color, opacity));
     }
 
     // The outline is drawn last, sliding over the tiles from the previous focus to the new one
-    SDL_FRect outline = get_scaled_square(tab->focus_x, tab->focus_y + origin_y, FOCUS_SCALE);
-    draw_focus_ring(skin, outline, ICON_TEXTURE_RADIUS, FOCUS_GAP, theme->colors.accent);
+    if (is_hidden_header_focused(tab)) {
+        // Around the title of the hidden section, the outline takes its shape
+        SDL_FRect header = get_hidden_header_rect(tab, tab->focus_y + origin_y);
+        header.x = tab->focus_x - HIDDEN_FOCUS_PADDING_X;
+        header.y -= HIDDEN_FOCUS_PADDING_Y;
+        header.w += HIDDEN_FOCUS_PADDING_X * 2;
+        header.h += HIDDEN_FOCUS_PADDING_Y * 2;
+        draw_focus_ring(skin, header, THEME_RADIUS_SMALL, FOCUS_GAP, theme->colors.accent);
+    } else {
+        SDL_FRect outline = get_scaled_square(tab->focus_x, tab->focus_y + origin_y, FOCUS_SCALE);
+        draw_focus_ring(skin, outline, ICON_TEXTURE_RADIUS, FOCUS_GAP, theme->colors.accent);
+    }
 
     SDL_RenderSetClipRect(skin->renderer, NULL);
     draw_details(tab, skin, theme);

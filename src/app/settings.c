@@ -20,6 +20,7 @@
 #define KEY_STARTUP_TAB "startup_tab"
 #define KEY_SCREEN_OFF_DELAY "screen_off_delay"
 #define KEY_FAVORITE "favorite"
+#define KEY_HIDDEN "hidden"
 
 #define VALUE_TRUE "true"
 #define VALUE_FALSE "false"
@@ -96,31 +97,93 @@ static void read_screen_off_delay(int *target, const char *value) {
 }
 
 /**
- * @brief Finds a favorite by its path.
- * @param settings Settings holding the favorites.
- * @param path Path of the homebrew.
- * @return Index of the favorite, -1 when the homebrew is not a favorite.
+ * @brief A list of homebrew paths of the settings, such as the favorites, seen as one type.
  */
-static int find_favorite(const Settings *settings, const char *path) {
-    for (int index = 0; index < settings->favorite_count; index++) {
-        if (strcmp(settings->favorites[index], path) == 0) return index;
+typedef struct {
+    /** First path; the paths follow each other every `length` bytes. */
+    char *paths;
+    int *count;
+    int capacity;
+    /** Size of each path, terminator included. */
+    int length;
+} PathList;
+
+/**
+ * @brief Gets the list of the favorite homebrews.
+ * @param settings Settings holding the list.
+ * @return The list.
+ */
+static PathList get_favorites(Settings *settings) {
+    return (PathList){ settings->favorites[0], &settings->favorite_count, SETTINGS_MAX_FAVORITES, SETTINGS_FAVORITE_PATH_LENGTH };
+}
+
+/**
+ * @brief Gets the list of the hidden homebrews.
+ * @param settings Settings holding the list.
+ * @return The list.
+ */
+static PathList get_hidden(Settings *settings) {
+    return (PathList){ settings->hidden[0], &settings->hidden_count, SETTINGS_MAX_HIDDEN, SETTINGS_HIDDEN_PATH_LENGTH };
+}
+
+/**
+ * @brief Finds a path in a list.
+ * @param list List to search.
+ * @param path Path of the homebrew.
+ * @return Index of the path, -1 when the list does not hold it.
+ */
+static int find_path(PathList list, const char *path) {
+    for (int index = 0; index < *list.count; index++) {
+        if (strcmp(list.paths + (size_t)index * list.length, path) == 0) return index;
     }
 
     return -1;
 }
 
 /**
- * @brief Adds a favorite at the end of the list. Duplicates, empty or too long paths are ignored.
- * @param settings Settings holding the favorites.
+ * @brief Adds a path at the end of a list. Duplicates, empty or too long paths are ignored.
+ * @param list List to extend.
  * @param path Path of the homebrew.
- * @return true if the favorite was added.
+ * @return true if the path was added.
  */
-static bool add_favorite(Settings *settings, const char *path) {
-    if (path[0] == '\0' || strlen(path) >= SETTINGS_FAVORITE_PATH_LENGTH) return false;
-    if (settings->favorite_count >= SETTINGS_MAX_FAVORITES || find_favorite(settings, path) >= 0) return false;
+static bool add_path(PathList list, const char *path) {
+    if (path[0] == '\0' || strlen(path) >= (size_t)list.length) return false;
+    if (*list.count >= list.capacity || find_path(list, path) >= 0) return false;
 
-    snprintf(settings->favorites[settings->favorite_count], SETTINGS_FAVORITE_PATH_LENGTH, "%s", path);
-    settings->favorite_count++;
+    snprintf(list.paths + (size_t)*list.count * list.length, list.length, "%s", path);
+    (*list.count)++;
+    return true;
+}
+
+/**
+ * @brief Adds a path to a list, or removes it when the list already holds it.
+ * @param list List to change.
+ * @param path Path of the homebrew.
+ * @return true if the list holds the path afterwards.
+ */
+static bool toggle_path(PathList list, const char *path) {
+    int index = find_path(list, path);
+    if (index < 0) return add_path(list, path);
+
+    // Keep the order of the remaining paths
+    char *removed = list.paths + (size_t)index * list.length;
+    memmove(removed, removed + list.length, (size_t)(*list.count - index - 1) * list.length);
+    (*list.count)--;
+    return false;
+}
+
+/**
+ * @brief Compares two lists of paths.
+ * @param first First list.
+ * @param second Second list.
+ * @return true if both lists hold the same paths in the same order.
+ */
+static bool are_paths_equal(PathList first, PathList second) {
+    if (*first.count != *second.count) return false;
+    for (int index = 0; index < *first.count; index++) {
+        if (strcmp(first.paths + (size_t)index * first.length, second.paths + (size_t)index * second.length) != 0) return false;
+    }
+
     return true;
 }
 
@@ -159,8 +222,10 @@ static void handle_entry(void *context, const char *section, const char *key, co
         return;
     }
 
-    // Each favorite is its own "favorite = path" line
-    if (strcmp(section, SECTION_HOMEBREW) == 0 && strcmp(key, KEY_FAVORITE) == 0) add_favorite(settings, value);
+    // Each favorite and each hidden homebrew is its own "favorite = path" or "hidden = path" line
+    if (strcmp(section, SECTION_HOMEBREW) != 0) return;
+    if (strcmp(key, KEY_FAVORITE) == 0) add_path(get_favorites(settings), value);
+    else if (strcmp(key, KEY_HIDDEN) == 0) add_path(get_hidden(settings), value);
 }
 
 /**
@@ -203,6 +268,21 @@ static bool write_favorites(FILE *file, const Settings *settings) {
     if (fprintf(file, "; Aethra favorite homebrews\n[" SECTION_HOMEBREW "]\n") <= 0) return false;
     for (int index = 0; index < settings->favorite_count; index++) {
         if (fprintf(file, KEY_FAVORITE " = %s\n", settings->favorites[index]) <= 0) return false;
+    }
+
+    return true;
+}
+
+/**
+ * @brief Writes the hidden homebrews in INI format, one "hidden = path" line each.
+ * @param file Open file to write to.
+ * @param settings Settings holding the hidden homebrews.
+ * @return true if every write succeeded, false otherwise.
+ */
+static bool write_hidden(FILE *file, const Settings *settings) {
+    if (fprintf(file, "; Aethra homebrews hidden from the grid\n[" SECTION_HOMEBREW "]\n") <= 0) return false;
+    for (int index = 0; index < settings->hidden_count; index++) {
+        if (fprintf(file, KEY_HIDDEN " = %s\n", settings->hidden[index]) <= 0) return false;
     }
 
     return true;
@@ -254,12 +334,15 @@ void settings_set_defaults(Settings *settings) {
     settings->startup_tab = APP_TAB_HOMEBREW;
     settings->screen_off_delay = DEFAULT_SCREEN_OFF_DELAY;
     settings->favorite_count = 0;
+    settings->hidden_count = 0;
 }
 
-void settings_reset_keeping_favorites(Settings *settings) {
+void settings_reset_keeping_homebrews(Settings *settings) {
     int favorite_count = settings->favorite_count;
+    int hidden_count = settings->hidden_count;
     settings_set_defaults(settings);
     settings->favorite_count = favorite_count;
+    settings->hidden_count = hidden_count;
 }
 
 bool settings_equals(const Settings *first, const Settings *second) {
@@ -268,33 +351,31 @@ bool settings_equals(const Settings *first, const Settings *second) {
         || first->is_animations_enabled != second->is_animations_enabled
         || first->is_sound_effects_enabled != second->is_sound_effects_enabled
         || first->startup_tab != second->startup_tab
-        || first->screen_off_delay != second->screen_off_delay
-        || first->favorite_count != second->favorite_count) {
+        || first->screen_off_delay != second->screen_off_delay) {
         return false;
     }
 
-    for (int index = 0; index < first->favorite_count; index++) {
-        if (strcmp(first->favorites[index], second->favorites[index]) != 0) return false;
-    }
-
-    return true;
+    // The lists are only read: the casts let them share the PathList type
+    Settings *first_lists = (Settings *)first;
+    Settings *second_lists = (Settings *)second;
+    return are_paths_equal(get_favorites(first_lists), get_favorites(second_lists))
+        && are_paths_equal(get_hidden(first_lists), get_hidden(second_lists));
 }
 
 bool settings_is_favorite(const Settings *settings, const char *path) {
-    return find_favorite(settings, path) >= 0;
+    return find_path(get_favorites((Settings *)settings), path) >= 0;
 }
 
 bool settings_toggle_favorite(Settings *settings, const char *path) {
-    int index = find_favorite(settings, path);
-    if (index < 0) return add_favorite(settings, path);
+    return toggle_path(get_favorites(settings), path);
+}
 
-    // Keep the order of the remaining favorites
-    for (int next = index + 1; next < settings->favorite_count; next++) {
-        memcpy(settings->favorites[next - 1], settings->favorites[next], SETTINGS_FAVORITE_PATH_LENGTH);
-    }
+bool settings_is_hidden(const Settings *settings, const char *path) {
+    return find_path(get_hidden((Settings *)settings), path) >= 0;
+}
 
-    settings->favorite_count--;
-    return false;
+bool settings_toggle_hidden(Settings *settings, const char *path) {
+    return toggle_path(get_hidden(settings), path);
 }
 
 bool settings_load(Settings *settings) {
@@ -304,6 +385,8 @@ bool settings_load(Settings *settings) {
 
     // The first version kept the favorites in the settings file: they are still read from there, then saved apart
     build_config_path(path, SETTINGS_FAVORITES_FILE_NAME);
+    ini_parse_file(path, handle_entry, settings);
+    build_config_path(path, SETTINGS_HIDDEN_FILE_NAME);
     ini_parse_file(path, handle_entry, settings);
     return is_read;
 }
@@ -315,7 +398,8 @@ bool settings_save(const Settings *settings) {
     }
 
     bool is_saved = save_file(SETTINGS_FILE_NAME, write_settings, settings);
-    return save_file(SETTINGS_FAVORITES_FILE_NAME, write_favorites, settings) && is_saved;
+    is_saved = save_file(SETTINGS_FAVORITES_FILE_NAME, write_favorites, settings) && is_saved;
+    return save_file(SETTINGS_HIDDEN_FILE_NAME, write_hidden, settings) && is_saved;
 }
 
 /**
@@ -333,14 +417,15 @@ const char *settings_get_tab_name(AppTab tab) {
 
 void settings_log(const Settings *settings) {
     LOG_INFO(
-        "Settings: theme %s, language %s, animations %s, sound effects %s, startup tab %s, screen off %d s, %d favorite(s)",
+        "Settings: theme %s, language %s, animations %s, sound effects %s, startup tab %s, screen off %d s, %d favorite(s), %d hidden homebrew(s)",
         THEME_NAMES[settings->theme],
         LANGUAGE_NAMES[settings->language],
         get_switch_name(settings->is_animations_enabled),
         get_switch_name(settings->is_sound_effects_enabled),
         TAB_NAMES[settings->startup_tab],
         settings->screen_off_delay,
-        settings->favorite_count
+        settings->favorite_count,
+        settings->hidden_count
     );
 }
 

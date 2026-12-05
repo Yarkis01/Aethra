@@ -257,4 +257,17 @@ bool platform_reboot_to_hekate(void);
  */
 bool platform_launch_homebrew(const char *path);
 
+/**
+ * @brief Gives access to the sound archive of the system menu, where the sound effects come from.
+ * @param path Buffer receiving the path of the archive.
+ * @param length Size of the buffer.
+ * @return false when the archive cannot be reached; on success, platform_close_system_sounds() must follow.
+ */
+bool platform_open_system_sounds(char *path, size_t length);
+
+/**
+ * @brief Releases the access given by platform_open_system_sounds().
+ */
+void platform_close_system_sounds(void);
+
 #endif

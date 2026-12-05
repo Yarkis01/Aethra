@@ -7,6 +7,7 @@
 #include "shared/i18n/i18n.h"
 #include "ui/draw.h"
 #include "ui/layout.h"
+#include "ui/sound.h"
 
 #define SECTION_HEIGHT 448
 #define SIDE_COLUMN_WIDTH 352
@@ -378,7 +379,11 @@ static TabRequest handle_power_result(SystemTab *tab, DialogResult result) {
     else if (choice == POWER_CHOICE_RESTART) is_done = platform_reboot();
     else is_done = platform_reboot_to_hekate();
 
-    if (!is_done) SDL_Log("Power action %d failed", choice);
+    if (!is_done) {
+        SDL_Log("Power action %d failed", choice);
+        sound_play(SOUND_EFFECT_ERROR);
+    }
+
     return is_done ? TAB_REQUEST_QUIT : TAB_REQUEST_NONE;
 }
 

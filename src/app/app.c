@@ -18,6 +18,7 @@
 #include "ui/layout.h"
 #include "ui/navigation.h"
 #include "ui/skin.h"
+#include "ui/sound.h"
 #include "ui/theme.h"
 
 /** Longest frame taken into account, so that animations do not jump after a pause. */
@@ -202,9 +203,12 @@ static bool app_init(App *app) {
 
     i18n_set_language(resolve_language(app->settings.language));
     log_missing_translations();
+    sound_init();
+    sound_set_enabled(app->settings.is_sound_effects_enabled);
 
     if (!skin_create(&app->skin, app->platform.renderer)) {
         skin_destroy(&app->skin);
+        sound_shutdown();
         platform_shutdown(&app->platform);
         return false;
     }
@@ -243,6 +247,7 @@ static void app_move_tab(App *app, int delta) {
 
     AppTab previous_tab = get_active_tab(app);
     tab_bar_move(&app->tab_bar, delta);
+    sound_play(SOUND_EFFECT_TAB);
     if (!app->settings.is_animations_enabled) return;
 
     app->transition.is_active = true;
@@ -273,6 +278,7 @@ static void app_apply_settings(App *app) {
 
     Settings *settings = &app->settings;
     if (settings->theme != app->applied_settings.theme) theme_set_mode(&app->theme, settings->theme);
+    sound_set_enabled(settings->is_sound_effects_enabled);
     if (settings->language != app->applied_settings.language) {
         i18n_set_language(resolve_language(settings->language));
         app_refresh_texts(app);
@@ -591,6 +597,7 @@ static void app_shutdown(App *app) {
     tab_bar_destroy(&app->tab_bar);
     header_destroy(&app->header);
     skin_destroy(&app->skin);
+    sound_shutdown();
     platform_shutdown(&app->platform);
 }
 

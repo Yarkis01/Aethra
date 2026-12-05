@@ -11,6 +11,7 @@
 #include "shared/math_utils.h"
 #include "ui/draw.h"
 #include "ui/layout.h"
+#include "ui/sound.h"
 
 #define AREA_HEIGHT 448
 #define DETAIL_HEIGHT 72
@@ -311,13 +312,26 @@ static void render_headers(HomebrewTab *tab, Skin *skin) {
  * @param tab Tab.
  * @param skin Skin providing the fonts.
  * @param index Tile to focus.
+ * @return false when there is no such tile, or when it already has the focus.
  */
-static void focus_tile(HomebrewTab *tab, Skin *skin, int index) {
-    if (index < 0 || index >= tab->tile_count || index == tab->focused_index) return;
+static bool focus_tile(HomebrewTab *tab, Skin *skin, int index) {
+    if (index < 0 || index >= tab->tile_count || index == tab->focused_index) return false;
 
     tab->focused_index = index;
     render_details(tab, skin);
     follow_focus(tab);
+    sound_play(SOUND_EFFECT_GRID_FOCUS);
+    return true;
+}
+
+/**
+ * @brief Moves the focus with the buttons, with a sound when it cannot go further.
+ * @param tab Tab.
+ * @param skin Skin providing the fonts.
+ * @param index Tile to focus.
+ */
+static void move_focus(HomebrewTab *tab, Skin *skin, int index) {
+    if (!focus_tile(tab, skin, index)) sound_play(SOUND_EFFECT_GRID_LIMIT);
 }
 
 /**
@@ -368,6 +382,7 @@ static TabRequest launch_focused(const HomebrewTab *tab) {
     const HomebrewApp *app = get_app(tab, &tab->tiles[tab->focused_index]);
     if (!platform_launch_homebrew(app->path)) {
         SDL_Log("The loader cannot start %s", app->path);
+        sound_play(SOUND_EFFECT_ERROR);
         return TAB_REQUEST_NONE;
     }
 
@@ -385,6 +400,7 @@ static void toggle_focused_favorite(HomebrewTab *tab, TabContext *context) {
     HomebrewTile *tile = &tab->tiles[tab->focused_index];
     int app_index = tile->app_index;
     tile->is_favorite = settings_toggle_favorite(context->settings, get_app(tab, tile)->display_path);
+    sound_play(tile->is_favorite ? SOUND_EFFECT_FAVORITE_ADD : SOUND_EFFECT_FAVORITE_REMOVE);
     sort_tiles(tab);
 
     // The focus follows the homebrew to its new place, where the outline slides to
@@ -679,10 +695,10 @@ TabRequest homebrew_tab_handle_actions(HomebrewTab *tab, TabContext *context, ui
     if (tab->tile_count == 0) return TAB_REQUEST_NONE;
 
     Skin *skin = context->skin;
-    if (actions & (1u << ACTION_LEFT)) focus_tile(tab, skin, tab->focused_index - 1);
-    if (actions & (1u << ACTION_RIGHT)) focus_tile(tab, skin, tab->focused_index + 1);
-    if (actions & (1u << ACTION_UP)) focus_tile(tab, skin, find_vertical_neighbour(tab, -1));
-    if (actions & (1u << ACTION_DOWN)) focus_tile(tab, skin, find_vertical_neighbour(tab, 1));
+    if (actions & (1u << ACTION_LEFT)) move_focus(tab, skin, tab->focused_index - 1);
+    if (actions & (1u << ACTION_RIGHT)) move_focus(tab, skin, tab->focused_index + 1);
+    if (actions & (1u << ACTION_UP)) move_focus(tab, skin, find_vertical_neighbour(tab, -1));
+    if (actions & (1u << ACTION_DOWN)) move_focus(tab, skin, find_vertical_neighbour(tab, 1));
     if (actions & (1u << ACTION_QUICK)) toggle_focused_favorite(tab, context);
     if (actions & (1u << ACTION_MENU)) open_menu(tab, context);
     if (actions & (1u << ACTION_CONFIRM)) return launch_focused(tab);

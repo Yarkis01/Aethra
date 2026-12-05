@@ -8,6 +8,7 @@
 #include "ui/components/controls.h"
 #include "ui/draw.h"
 #include "ui/layout.h"
+#include "ui/sound.h"
 
 #define SECTION_HEIGHT 460
 #define ABOUT_WIDTH 352
@@ -227,8 +228,9 @@ static void render_about(SettingsTab *tab, Skin *skin) {
  * @param context Shared resources and settings.
  * @param row Row to change.
  * @param step 1 for the next value, -1 for the previous one.
+ * @return true if the row has a value to change.
  */
-static void step_value(TabContext *context, SettingsRow row, int step) {
+static bool step_value(TabContext *context, SettingsRow row, int step) {
     Settings *settings = context->settings;
     int count = 0;
     int current = 0;
@@ -247,7 +249,7 @@ static void step_value(TabContext *context, SettingsRow row, int step) {
         current = find_screen_off_index(settings->screen_off_delay);
         break;
     default:
-        return;
+        return false;
     }
 
     int next = (current + step + count) % count;
@@ -255,6 +257,24 @@ static void step_value(TabContext *context, SettingsRow row, int step) {
     if (row == SETTINGS_ROW_THEME) settings->theme = (ThemeMode)next;
     else if (row == SETTINGS_ROW_STARTUP_TAB) settings->startup_tab = (AppTab)next;
     else settings->screen_off_delay = SCREEN_OFF_DELAYS[next];
+
+    return true;
+}
+
+/**
+ * @brief Moves the focus to the row above or below, with the sound of a move or of a blocked move.
+ * @param tab Tab.
+ * @param step -1 for the row above, 1 for the row below.
+ */
+static void move_row(SettingsTab *tab, int step) {
+    int row = (int)tab->focused_row + step;
+    if (row < 0 || row >= SETTINGS_ROW_COUNT) {
+        sound_play(SOUND_EFFECT_LIST_LIMIT);
+        return;
+    }
+
+    tab->focused_row = (SettingsRow)row;
+    sound_play(SOUND_EFFECT_LIST_FOCUS);
 }
 
 /**
@@ -340,12 +360,16 @@ static void activate_row(SettingsTab *tab, TabContext *context, SettingsRow row)
         break;
     case SETTINGS_ROW_ANIMATIONS:
         settings->is_animations_enabled = !settings->is_animations_enabled;
+        sound_play(settings->is_animations_enabled ? SOUND_EFFECT_TOGGLE_ON : SOUND_EFFECT_TOGGLE_OFF);
         break;
     case SETTINGS_ROW_SOUND_EFFECTS:
+        // Turning the sounds back on is heard at once, the application applying the setting before the next press
         settings->is_sound_effects_enabled = !settings->is_sound_effects_enabled;
+        sound_set_enabled(settings->is_sound_effects_enabled);
+        sound_play(SOUND_EFFECT_TOGGLE_ON);
         break;
     default:
-        step_value(context, row, 1);
+        if (step_value(context, row, 1)) sound_play(SOUND_EFFECT_VALUE);
         break;
     }
 }
@@ -533,10 +557,10 @@ TabRequest settings_tab_handle_actions(SettingsTab *tab, TabContext *context, ui
         return TAB_REQUEST_NONE;
     }
 
-    if ((actions & (1u << ACTION_UP)) && tab->focused_row > 0) tab->focused_row--;
-    if ((actions & (1u << ACTION_DOWN)) && tab->focused_row < SETTINGS_ROW_COUNT - 1) tab->focused_row++;
-    if (actions & (1u << ACTION_LEFT)) step_value(context, tab->focused_row, -1);
-    if (actions & (1u << ACTION_RIGHT)) step_value(context, tab->focused_row, 1);
+    if (actions & (1u << ACTION_UP)) move_row(tab, -1);
+    if (actions & (1u << ACTION_DOWN)) move_row(tab, 1);
+    if ((actions & (1u << ACTION_LEFT)) && step_value(context, tab->focused_row, -1)) sound_play(SOUND_EFFECT_VALUE);
+    if ((actions & (1u << ACTION_RIGHT)) && step_value(context, tab->focused_row, 1)) sound_play(SOUND_EFFECT_VALUE);
     if (actions & (1u << ACTION_CONFIRM)) activate_row(tab, context, tab->focused_row);
     if (actions & (1u << ACTION_QUICK)) open_reset_dialog(tab, context);
 
@@ -559,8 +583,12 @@ TabRequest settings_tab_handle_tap(SettingsTab *tab, TabContext *context, float 
         tab->focused_row = (SettingsRow)row;
         // A theme segment is chosen directly, the other rows behave like A
         int segment = row == SETTINGS_ROW_THEME ? controls_hit_segmented(get_field_rect(SETTINGS_ROW_THEME), THEME_MODE_COUNT, x) : -1;
-        if (segment >= 0) context->settings->theme = (ThemeMode)segment;
-        else activate_row(tab, context, (SettingsRow)row);
+        if (segment >= 0) {
+            context->settings->theme = (ThemeMode)segment;
+            sound_play(SOUND_EFFECT_VALUE);
+        } else {
+            activate_row(tab, context, (SettingsRow)row);
+        }
 
         render_values(tab, context);
         break;

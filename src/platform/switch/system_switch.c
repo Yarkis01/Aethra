@@ -19,6 +19,10 @@
 #define AMS_CONFIG_API_VERSION ((SplConfigItem)65000)
 #define AMS_CONFIG_EMUMMC_TYPE ((SplConfigItem)65007)
 
+/** Program of the system menu, whose romfs holds the sound effects of the console. */
+#define QLAUNCH_PROGRAM_ID 0x0100000000001000ULL
+#define QLAUNCH_MOUNT_NAME "qlaunch"
+
 /** Command of the "bpc:ams" service of Atmosphère that sets the payload started on the next reboot. */
 #define AMS_BPC_SET_REBOOT_PAYLOAD 65001
 
@@ -406,4 +410,16 @@ bool platform_reboot_to_hekate(void) {
     Result result = bpcRebootSystem();
     bpcExit();
     return R_SUCCEEDED(result);
+}
+
+bool platform_open_system_sounds(char *path, size_t length) {
+    // The romfs of the system menu holds its sound archive
+    if (R_FAILED(romfsMountDataStorageFromProgram(QLAUNCH_PROGRAM_ID, QLAUNCH_MOUNT_NAME))) return false;
+
+    snprintf(path, length, "%s:/sound/qlaunch.bfsar", QLAUNCH_MOUNT_NAME);
+    return true;
+}
+
+void platform_close_system_sounds(void) {
+    romfsUnmount(QLAUNCH_MOUNT_NAME);
 }

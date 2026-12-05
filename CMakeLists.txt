@@ -22,6 +22,8 @@ set(COMMON_SOURCES
     src/features/homebrew/homebrew_tab.c
     src/features/settings/settings_tab.c
     src/features/system/system_tab.c
+    src/shared/audio/dsp_adpcm.c
+    src/shared/audio/sound_archive.c
     src/shared/file_utils.c
     src/shared/format.c
     src/shared/i18n/i18n.c
@@ -38,6 +40,7 @@ set(COMMON_SOURCES
     src/ui/navigation.c
     src/ui/nine_slice.c
     src/ui/skin.c
+    src/ui/sound.c
     src/ui/text_texture.c
     src/ui/theme.c
 )

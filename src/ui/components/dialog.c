@@ -2,6 +2,7 @@
 
 #include "platform/platform.h"
 #include "ui/draw.h"
+#include "ui/sound.h"
 
 #define PADDING 24
 #define SECTION_GAP 16
@@ -128,12 +129,28 @@ static void render_texts(Dialog *dialog, Skin *skin) {
  * @param step 1 to go down, -1 to go up.
  */
 static void move_focus(Dialog *dialog, int step) {
+    if (dialog->content.item_count == 0) return;
+
     for (int index = dialog->focused_index + step; index >= 0 && index < dialog->content.item_count; index += step) {
         if (!dialog->content.items[index].is_enabled) continue;
 
         dialog->focused_index = index;
+        sound_play(SOUND_EFFECT_LIST_FOCUS);
         return;
     }
+
+    sound_play(SOUND_EFFECT_LIST_LIMIT);
+}
+
+/**
+ * @brief Plays the sound of an answer to the dialog.
+ * @param result What the user did.
+ * @return The same result, so that it can be returned at once.
+ */
+static DialogResult play_result(DialogResult result) {
+    if (result == DIALOG_RESULT_CONFIRMED) sound_play(SOUND_EFFECT_CONFIRM);
+    if (result == DIALOG_RESULT_CANCELLED) sound_play(SOUND_EFFECT_BACK);
+    return result;
 }
 
 /**
@@ -195,6 +212,7 @@ static void draw_item(const Dialog *dialog, Skin *skin, const Theme *theme, int 
 void dialog_open(Dialog *dialog, Skin *skin, const DialogContent *content, int focused_index) {
     dialog_close(dialog);
 
+    sound_play(SOUND_EFFECT_POPUP);
     dialog->is_open = true;
     dialog->content = *content;
     dialog->focused_index = content->item_count > 0 ? focused_index : -1;
@@ -226,8 +244,8 @@ void dialog_refresh_texts(Dialog *dialog, Skin *skin) {
 }
 
 DialogResult dialog_handle_actions(Dialog *dialog, uint32_t actions) {
-    if (actions & (1u << ACTION_BACK)) return DIALOG_RESULT_CANCELLED;
-    if (actions & (1u << ACTION_CONFIRM)) return DIALOG_RESULT_CONFIRMED;
+    if (actions & (1u << ACTION_BACK)) return play_result(DIALOG_RESULT_CANCELLED);
+    if (actions & (1u << ACTION_CONFIRM)) return play_result(DIALOG_RESULT_CONFIRMED);
 
     if (actions & (1u << ACTION_UP)) move_focus(dialog, -1);
     if (actions & (1u << ACTION_DOWN)) move_focus(dialog, 1);
@@ -245,11 +263,11 @@ DialogResult dialog_handle_tap(Dialog *dialog, float x, float y) {
     confirm.h += HINT_TOUCH_PADDING * 2;
     cancel.y -= HINT_TOUCH_PADDING;
     cancel.h += HINT_TOUCH_PADDING * 2;
-    if (SDL_PointInFRect(&point, &cancel)) return DIALOG_RESULT_CANCELLED;
-    if (SDL_PointInFRect(&point, &confirm)) return DIALOG_RESULT_CONFIRMED;
+    if (SDL_PointInFRect(&point, &cancel)) return play_result(DIALOG_RESULT_CANCELLED);
+    if (SDL_PointInFRect(&point, &confirm)) return play_result(DIALOG_RESULT_CONFIRMED);
 
     // Touching outside the panel dismisses it, like B
-    if (!SDL_PointInFRect(&point, &dialog->panel)) return DIALOG_RESULT_CANCELLED;
+    if (!SDL_PointInFRect(&point, &dialog->panel)) return play_result(DIALOG_RESULT_CANCELLED);
 
     float row_y = layout.items_top;
     for (int index = 0; index < dialog->content.item_count; index++) {
@@ -258,7 +276,7 @@ DialogResult dialog_handle_tap(Dialog *dialog, float x, float y) {
         SDL_FRect row = { dialog->panel.x + PADDING, row_y, dialog->panel.w - PADDING * 2, height };
         if (item->is_enabled && SDL_PointInFRect(&point, &row)) {
             dialog->focused_index = index;
-            return DIALOG_RESULT_CONFIRMED;
+            return play_result(DIALOG_RESULT_CONFIRMED);
         }
 
         row_y += height + ITEM_GAP;

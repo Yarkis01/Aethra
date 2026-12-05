@@ -78,3 +78,15 @@ bool platform_launch_homebrew(const char *path) {
     SDL_Log("Simulated launch of %s", path);
     return true;
 }
+
+bool platform_open_system_sounds(char *path, size_t length) {
+    // The simulator has no system menu; a copy of its archive can be given for testing
+    const char *archive = getenv("AETHRA_SOUND_ARCHIVE");
+    if (archive == NULL) return false;
+
+    snprintf(path, length, "%s", archive);
+    return true;
+}
+
+void platform_close_system_sounds(void) {
+}

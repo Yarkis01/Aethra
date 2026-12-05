@@ -4,6 +4,8 @@
 
 #include <SDL_image.h>
 
+#include "shared/logger.h"
+
 #define ICON_SVG_MAX_LENGTH 2048
 
 /**
@@ -140,7 +142,7 @@ SDL_Texture *icons_render(SDL_Renderer *renderer, IconId icon, int height) {
     SDL_Surface *surface = IMG_LoadSVG_RW(stream);
     SDL_RWclose(stream);
     if (surface == NULL) {
-        SDL_Log("Cannot render icon %d: %s", icon, IMG_GetError());
+        LOG_ERROR("Cannot render icon %d: %s", icon, IMG_GetError());
         return NULL;
     }
 

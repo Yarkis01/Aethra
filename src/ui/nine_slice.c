@@ -1,5 +1,6 @@
 #include "ui/nine_slice.h"
 
+#include "shared/logger.h"
 #include "shared/math_utils.h"
 
 // Width of the stretched middle slices, any uniform strip works
@@ -49,7 +50,7 @@ static bool create_rounded_texture(
     int size = slice->texture_size;
     SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(0, size, size, 32, SDL_PIXELFORMAT_ARGB8888);
     if (surface == NULL) {
-        SDL_Log("SDL_CreateRGBSurfaceWithFormat failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_CreateRGBSurfaceWithFormat failed: %s", SDL_GetError());
         return false;
     }
 
@@ -71,7 +72,7 @@ static bool create_rounded_texture(
     slice->texture = SDL_CreateTextureFromSurface(renderer, surface);
     SDL_FreeSurface(surface);
     if (slice->texture == NULL) {
-        SDL_Log("SDL_CreateTextureFromSurface failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_CreateTextureFromSurface failed: %s", SDL_GetError());
         return false;
     }
 

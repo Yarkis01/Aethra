@@ -1,6 +1,7 @@
 #include "platform/platform.h"
 
 #include "platform/desktop/input_script.h"
+#include "shared/logger.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -248,12 +249,12 @@ bool platform_init(PlatformContext *context) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
-        SDL_Log("SDL_Init failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_Init failed: %s", SDL_GetError());
         return false;
     }
 
     if (TTF_Init() != 0) {
-        SDL_Log("TTF_Init failed: %s", TTF_GetError());
+        LOG_ERROR("TTF_Init failed: %s", TTF_GetError());
         platform_shutdown(context);
         return false;
     }
@@ -267,7 +268,7 @@ bool platform_init(PlatformContext *context) {
         SDL_WINDOW_RESIZABLE
     );
     if (context->window == NULL) {
-        SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_CreateWindow failed: %s", SDL_GetError());
         platform_shutdown(context);
         return false;
     }
@@ -278,7 +279,7 @@ bool platform_init(PlatformContext *context) {
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
     );
     if (context->renderer == NULL) {
-        SDL_Log("SDL_CreateRenderer failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_CreateRenderer failed: %s", SDL_GetError());
         platform_shutdown(context);
         return false;
     }
@@ -340,7 +341,7 @@ void platform_present(PlatformContext *context) {
 TTF_Font *platform_open_font(int point_size, bool is_bold) {
     const char *path = is_bold ? DESKTOP_BOLD_FONT_PATH : DESKTOP_FONT_PATH;
     TTF_Font *font = TTF_OpenFont(path, point_size);
-    if (font == NULL) SDL_Log("Cannot open font %s: %s", path, TTF_GetError());
+    if (font == NULL) LOG_ERROR("Cannot open font %s: %s", path, TTF_GetError());
 
     return font;
 }
@@ -396,5 +397,5 @@ void platform_get_status(PlatformStatus *status) {
 }
 
 void platform_set_backlight(bool is_on) {
-    SDL_Log("Simulated backlight %s", is_on ? "on" : "off");
+    LOG_INFO("Simulated backlight %s", is_on ? "on" : "off");
 }

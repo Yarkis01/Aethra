@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "platform/platform.h"
+#include "shared/logger.h"
 
 // Opened at startup only to check that the platform font is available
 #define SKIN_CHECK_FONT_SIZE 16
@@ -39,7 +40,7 @@ TTF_Font *skin_get_font(Skin *skin, int size, bool is_bold) {
     }
 
     if (skin->font_count >= SKIN_MAX_FONTS) {
-        SDL_Log("Too many font variants, raise SKIN_MAX_FONTS");
+        LOG_ERROR("Too many font variants, raise SKIN_MAX_FONTS");
         return NULL;
     }
 
@@ -65,7 +66,7 @@ static const NineSlice *find_or_create_shape(Skin *skin, int radius, int thickne
     }
 
     if (skin->shape_count >= SKIN_MAX_SHAPES) {
-        SDL_Log("Too many shapes, raise SKIN_MAX_SHAPES");
+        LOG_ERROR("Too many shapes, raise SKIN_MAX_SHAPES");
         return NULL;
     }
 
@@ -96,7 +97,7 @@ SDL_Texture *skin_get_icon(Skin *skin, IconId icon, int height) {
     }
 
     if (skin->icon_count >= SKIN_MAX_ICONS) {
-        SDL_Log("Too many icon variants, raise SKIN_MAX_ICONS");
+        LOG_ERROR("Too many icon variants, raise SKIN_MAX_ICONS");
         return NULL;
     }
 

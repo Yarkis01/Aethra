@@ -11,6 +11,7 @@
 #include <SDL_image.h>
 
 #include "platform/platform.h"
+#include "shared/logger.h"
 
 #define HOMEBREW_FOLDER "/switch"
 #define NRO_EXTENSION ".nro"
@@ -171,16 +172,25 @@ static void read_metadata(HomebrewApp *app, FILE *file, Language language) {
  * @param language Language of Aethra.
  */
 static void add_app(HomebrewLibrary *library, const char *folder, const char *display_folder, const char *file_name, Language language) {
-    if (library->count >= HOMEBREW_MAX_APPS) return;
+    if (library->count >= HOMEBREW_MAX_APPS) {
+        LOG_WARN("More than %d homebrews, %s/%s is left out", HOMEBREW_MAX_APPS, display_folder, file_name);
+        return;
+    }
 
     HomebrewApp *app = &library->apps[library->count];
     memset(app, 0, sizeof(*app));
     int length = snprintf(app->path, sizeof(app->path), "%s/%s", folder, file_name);
     int display_length = snprintf(app->display_path, sizeof(app->display_path), "%s/%s", display_folder, file_name);
-    if (length <= 0 || length >= (int)sizeof(app->path) || display_length >= (int)sizeof(app->display_path)) return;
+    if (length <= 0 || length >= (int)sizeof(app->path) || display_length >= (int)sizeof(app->display_path)) {
+        LOG_WARN("Path too long, %s/%s is left out", display_folder, file_name);
+        return;
+    }
 
     FILE *file = fopen(app->path, "rb");
-    if (file == NULL) return;
+    if (file == NULL) {
+        LOG_WARN("Cannot open %s", app->display_path);
+        return;
+    }
 
     if (fseek(file, 0, SEEK_END) == 0) {
         long size = ftell(file);

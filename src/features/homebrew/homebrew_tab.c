@@ -8,6 +8,7 @@
 #include "platform/platform.h"
 #include "shared/format.h"
 #include "shared/i18n/i18n.h"
+#include "shared/logger.h"
 #include "shared/math_utils.h"
 #include "ui/draw.h"
 #include "ui/layout.h"
@@ -380,8 +381,9 @@ static TabRequest launch_focused(const HomebrewTab *tab) {
     if (tab->tile_count == 0) return TAB_REQUEST_NONE;
 
     const HomebrewApp *app = get_app(tab, &tab->tiles[tab->focused_index]);
+    LOG_INFO("Launching %s (%s)", app->name, app->display_path);
     if (!platform_launch_homebrew(app->path)) {
-        SDL_Log("The loader cannot start %s", app->path);
+        LOG_ERROR("The loader cannot start %s", app->path);
         sound_play(SOUND_EFFECT_ERROR);
         return TAB_REQUEST_NONE;
     }
@@ -401,6 +403,7 @@ static void toggle_focused_favorite(HomebrewTab *tab, TabContext *context) {
     int app_index = tile->app_index;
     tile->is_favorite = settings_toggle_favorite(context->settings, get_app(tab, tile)->display_path);
     sound_play(tile->is_favorite ? SOUND_EFFECT_FAVORITE_ADD : SOUND_EFFECT_FAVORITE_REMOVE);
+    LOG_INFO("Favorite %s: %s", tile->is_favorite ? "added" : "removed", get_app(tab, tile)->display_path);
     sort_tiles(tab);
 
     // The focus follows the homebrew to its new place, where the outline slides to
@@ -589,7 +592,8 @@ static void draw_empty_state(const HomebrewTab *tab, Skin *skin, const Theme *th
 
 void homebrew_tab_init(HomebrewTab *tab, TabContext *context) {
     *tab = (HomebrewTab){ 0 };
-    if (!homebrew_library_scan(&tab->library, i18n_get_language())) SDL_Log("The homebrew folder cannot be read");
+    Uint32 scan_start = SDL_GetTicks();
+    if (!homebrew_library_scan(&tab->library, i18n_get_language())) LOG_WARN("The homebrew folder cannot be read");
 
     for (int index = 0; index < tab->library.count; index++) {
         const HomebrewApp *app = &tab->library.apps[index];
@@ -604,6 +608,7 @@ void homebrew_tab_init(HomebrewTab *tab, TabContext *context) {
     }
 
     sort_tiles(tab);
+    LOG_INFO("%d homebrew(s) found in %u ms, %d favorite(s)", tab->tile_count, SDL_GetTicks() - scan_start, tab->favorite_count);
     homebrew_tab_refresh_texts(tab, context);
 }
 

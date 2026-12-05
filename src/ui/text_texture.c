@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "shared/logger.h"
+
 bool text_texture_set(TextTexture *text_texture, SDL_Renderer *renderer, TTF_Font *font, const char *text, int wrap_width) {
     text_texture_destroy(text_texture);
 
@@ -14,7 +16,7 @@ bool text_texture_set(TextTexture *text_texture, SDL_Renderer *renderer, TTF_Fon
         ? TTF_RenderUTF8_Blended_Wrapped(font, text, white, (Uint32)wrap_width)
         : TTF_RenderUTF8_Blended(font, text, white);
     if (surface == NULL) {
-        SDL_Log("Cannot render text \"%s\": %s", text, TTF_GetError());
+        LOG_ERROR("Cannot render text \"%s\": %s", text, TTF_GetError());
         return false;
     }
 
@@ -23,7 +25,7 @@ bool text_texture_set(TextTexture *text_texture, SDL_Renderer *renderer, TTF_Fon
     text_texture->height = surface->h;
     SDL_FreeSurface(surface);
     if (text_texture->texture == NULL) {
-        SDL_Log("SDL_CreateTextureFromSurface failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_CreateTextureFromSurface failed: %s", SDL_GetError());
         return false;
     }
 

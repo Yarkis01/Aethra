@@ -95,6 +95,26 @@ bool settings_is_favorite(const Settings *settings, const char *path);
 bool settings_toggle_favorite(Settings *settings, const char *path);
 
 /**
+ * @brief Gets the name of a tab, as written in the settings file.
+ * @param tab Tab.
+ * @return The name.
+ */
+const char *settings_get_tab_name(AppTab tab);
+
+/**
+ * @brief Writes every setting to the log, on one line.
+ * @param settings Settings to write.
+ */
+void settings_log(const Settings *settings);
+
+/**
+ * @brief Writes to the log each setting that differs, favorites excepted (the homebrew tab logs them).
+ * @param before Settings before the change.
+ * @param after Settings after the change.
+ */
+void settings_log_changes(const Settings *before, const Settings *after);
+
+/**
  * @brief Reads the settings file and the favorites file. Missing or invalid values keep their defaults.
  * @param settings Settings to fill.
  * @return true if the file was read, false if it does not exist yet or cannot be opened.

@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "shared/logger.h"
+
 #define SCRIPT_MAX_LENGTH 4096
 #define STEP_MAX_LENGTH 512
 
@@ -124,7 +126,7 @@ static bool run_step(PlatformInput *input) {
 
     Action action = find_button(s_step);
     if (action == ACTION_COUNT) {
-        SDL_Log("Unknown script step: %s", s_step);
+        LOG_WARN("Unknown script step: %s", s_step);
         return true;
     }
 

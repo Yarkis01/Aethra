@@ -2,6 +2,8 @@
 
 #include <switch.h>
 
+#include "shared/logger.h"
+
 // Joystick button indexes exposed by the SDL2 Switch port
 #define JOY_A 0
 #define JOY_B 1
@@ -161,13 +163,13 @@ static uint32_t get_controller_actions(const ControllerState *controller) {
 static void load_shared_font(void) {
     Result result = plInitialize(PlServiceType_User);
     if (R_FAILED(result)) {
-        SDL_Log("plInitialize failed: 0x%x", result);
+        LOG_ERROR("plInitialize failed: 0x%x", result);
         return;
     }
 
     result = plGetSharedFontByType(&s_shared_font, PlSharedFontType_Standard);
     if (R_FAILED(result)) {
-        SDL_Log("plGetSharedFontByType failed: 0x%x", result);
+        LOG_ERROR("plGetSharedFontByType failed: 0x%x", result);
         plExit();
         return;
     }
@@ -217,13 +219,13 @@ bool platform_init(PlatformContext *context) {
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) != 0) {
-        SDL_Log("SDL_Init failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_Init failed: %s", SDL_GetError());
         platform_shutdown(context);
         return false;
     }
 
     if (TTF_Init() != 0) {
-        SDL_Log("TTF_Init failed: %s", TTF_GetError());
+        LOG_ERROR("TTF_Init failed: %s", TTF_GetError());
         platform_shutdown(context);
         return false;
     }
@@ -237,7 +239,7 @@ bool platform_init(PlatformContext *context) {
         0
     );
     if (context->window == NULL) {
-        SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_CreateWindow failed: %s", SDL_GetError());
         platform_shutdown(context);
         return false;
     }
@@ -248,7 +250,7 @@ bool platform_init(PlatformContext *context) {
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
     );
     if (context->renderer == NULL) {
-        SDL_Log("SDL_CreateRenderer failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_CreateRenderer failed: %s", SDL_GetError());
         platform_shutdown(context);
         return false;
     }
@@ -258,7 +260,7 @@ bool platform_init(PlatformContext *context) {
 
     // Joystick 0 combines the handheld mode and the first player
     s_joystick = SDL_JoystickOpen(0);
-    if (s_joystick == NULL) SDL_Log("SDL_JoystickOpen failed: %s", SDL_GetError());
+    if (s_joystick == NULL) LOG_WARN("SDL_JoystickOpen failed: %s", SDL_GetError());
 
     return true;
 }
@@ -317,12 +319,12 @@ TTF_Font *platform_open_font(int point_size, bool is_bold) {
 
     SDL_RWops *stream = SDL_RWFromConstMem(s_shared_font.address, (int)s_shared_font.size);
     if (stream == NULL) {
-        SDL_Log("SDL_RWFromConstMem failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_RWFromConstMem failed: %s", SDL_GetError());
         return NULL;
     }
 
     TTF_Font *font = TTF_OpenFontRW(stream, 1, point_size);
-    if (font == NULL) SDL_Log("TTF_OpenFontRW failed: %s", TTF_GetError());
+    if (font == NULL) LOG_ERROR("TTF_OpenFontRW failed: %s", TTF_GetError());
     // The shared font has a single weight, bold is synthesized
     else if (is_bold) TTF_SetFontStyle(font, TTF_STYLE_BOLD);
 

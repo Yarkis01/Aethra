@@ -108,7 +108,7 @@ static void log_missing_translations(void) {
 #ifndef NDEBUG
     for (int language = 0; language < LANGUAGE_COUNT; language++) {
         int missing_count = i18n_count_missing((Language)language);
-        if (missing_count > 0) SDL_Log("Language %d: %d missing string(s)", language, missing_count);
+        if (missing_count > 0) LOG_WARN("Language %d: %d missing string(s)", language, missing_count);
     }
 #endif
 }
@@ -197,15 +197,20 @@ static TabRequest dispatch_tap(App *app, float x, float y) {
  */
 static bool app_init(App *app) {
     *app = (App){ 0 };
-    if (!logger_init(platform_get_config_directory())) SDL_Log("The log file cannot be written");
-    SDL_Log("Aethra %s", AETHRA_VERSION);
+    if (!logger_init(platform_get_config_directory())) LOG_WARN("The log file cannot be written");
+    LOG_INFO("Aethra %s", AETHRA_VERSION);
     if (!platform_init(&app->platform)) {
         logger_shutdown();
         return false;
     }
 
     settings_set_defaults(&app->settings);
-    if (!settings_load(&app->settings)) SDL_Log("No settings file yet, using the defaults");
+    if (!settings_load(&app->settings)) LOG_INFO("No settings file yet, using the defaults");
+    settings_log(&app->settings);
+
+    PlatformStatus status;
+    platform_get_status(&status);
+    LOG_INFO("Started in %s mode", status.is_application_mode ? "application" : "applet");
 
     i18n_set_language(resolve_language(app->settings.language));
     log_missing_translations();
@@ -255,6 +260,7 @@ static void app_move_tab(App *app, int delta) {
     AppTab previous_tab = get_active_tab(app);
     tab_bar_move(&app->tab_bar, delta);
     sound_play(SOUND_EFFECT_TAB);
+    LOG_INFO("Tab: %s", settings_get_tab_name(get_active_tab(app)));
     if (!app->settings.is_animations_enabled) return;
 
     app->transition.is_active = true;
@@ -284,6 +290,7 @@ static void app_apply_settings(App *app) {
     if (settings_equals(&app->settings, &app->applied_settings)) return;
 
     Settings *settings = &app->settings;
+    settings_log_changes(&app->applied_settings, settings);
     if (settings->theme != app->applied_settings.theme) theme_set_mode(&app->theme, settings->theme);
     sound_set_enabled(settings->is_sound_effects_enabled);
     if (settings->language != app->applied_settings.language) {
@@ -292,7 +299,7 @@ static void app_apply_settings(App *app) {
     }
 
     app->applied_settings = *settings;
-    if (!settings_save(settings)) SDL_Log("The settings could not be saved");
+    if (!settings_save(settings)) LOG_ERROR("The settings could not be saved");
 }
 
 /**
@@ -321,11 +328,13 @@ static void app_turn_screen_on(App *app) {
  */
 static void app_handle_actions(App *app, uint32_t actions) {
     if (actions & (1u << ACTION_QUIT)) {
+        LOG_INFO("Quit with the plus button");
         app->is_running = false;
         return;
     }
 
     if (actions & (1u << ACTION_SCREEN_OFF)) {
+        LOG_INFO("Screen off with the minus button");
         app_turn_screen_off(app);
         return;
     }
@@ -423,6 +432,7 @@ static void app_handle_input(App *app, float delta_time) {
     platform_poll_input(&input);
     system_tab_set_controller(&app->system_tab, &input.controller);
     if (input.is_quit_requested) {
+        LOG_INFO("Quit requested by the system");
         app->is_running = false;
         return;
     }
@@ -433,6 +443,7 @@ static void app_handle_input(App *app, float delta_time) {
 
         // The input that wakes the screen up does nothing else, so that nothing happens unseen
         if (app->is_screen_off) {
+            LOG_INFO("Screen on");
             app_turn_screen_on(app);
             app->pointer.is_down = false;
             return;
@@ -469,7 +480,10 @@ static void app_update(App *app, float delta_time) {
     if (app->is_screen_off || app->settings.screen_off_delay <= 0) return;
 
     app->idle_time += delta_time;
-    if (app->idle_time >= app->settings.screen_off_delay) app_turn_screen_off(app);
+    if (app->idle_time >= app->settings.screen_off_delay) {
+        LOG_INFO("Screen off after %d s without input", app->settings.screen_off_delay);
+        app_turn_screen_off(app);
+    }
 }
 
 /**
@@ -632,6 +646,9 @@ int app_run(void) {
         app_draw(app);
     }
 
+    // The loop also stops when the system asks Aethra to exit, without any button
+    if (app->is_running) LOG_INFO("Exit requested by the system");
+    LOG_INFO("Exit after %u s", SDL_GetTicks() / 1000);
     app_shutdown(app);
     free(app);
     return EXIT_SUCCESS;

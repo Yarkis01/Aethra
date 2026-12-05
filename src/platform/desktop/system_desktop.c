@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "shared/logger.h"
+
 #define GIGABYTE (1024ull * 1024ull * 1024ull)
 
 // Values of the design canvas, so that the simulator looks like the mockups
@@ -60,22 +62,22 @@ bool platform_is_hekate_available(void) {
 }
 
 bool platform_power_off(void) {
-    SDL_Log("Simulated power off");
+    LOG_INFO("Simulated power off");
     return true;
 }
 
 bool platform_reboot(void) {
-    SDL_Log("Simulated reboot");
+    LOG_INFO("Simulated reboot");
     return true;
 }
 
 bool platform_reboot_to_hekate(void) {
-    SDL_Log("Simulated reboot to Hekate");
+    LOG_INFO("Simulated reboot to Hekate");
     return true;
 }
 
 bool platform_launch_homebrew(const char *path) {
-    SDL_Log("Simulated launch of %s", path);
+    LOG_INFO("Simulated launch of %s", path);
     return true;
 }
 

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "shared/i18n/i18n.h"
+#include "shared/logger.h"
 #include "ui/components/controls.h"
 #include "ui/draw.h"
 #include "ui/layout.h"
@@ -337,6 +338,7 @@ static void handle_dialog_result(SettingsTab *tab, TabContext *context, DialogRe
         if (tab->dialog_kind == SETTINGS_DIALOG_LANGUAGE) {
             context->settings->language = (SettingsLanguage)dialog_get_focused(&tab->dialog);
         } else {
+            LOG_INFO("Settings reset to their default values");
             settings_reset_keeping_favorites(context->settings);
             tab->focused_row = SETTINGS_ROW_THEME;
         }

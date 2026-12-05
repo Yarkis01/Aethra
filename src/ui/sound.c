@@ -7,6 +7,7 @@
 
 #include "platform/platform.h"
 #include "shared/audio/sound_archive.h"
+#include "shared/logger.h"
 
 #define OUTPUT_RATE 48000
 #define OUTPUT_CHANNELS 2
@@ -167,13 +168,13 @@ static const char *load_effect(const SoundArchive *archive, SoundEffect effect) 
 static bool load_effects(void) {
     char path[PATH_LENGTH];
     if (!platform_open_system_sounds(path, sizeof(path))) {
-        SDL_Log("The sound archive of the system menu cannot be reached");
+        LOG_WARN("The sound archive of the system menu cannot be reached");
         return false;
     }
 
     SoundArchive archive;
     if (!sound_archive_open(&archive, path)) {
-        SDL_Log("The sound archive %s cannot be read", path);
+        LOG_WARN("The sound archive %s cannot be read", path);
         platform_close_system_sounds();
         return false;
     }
@@ -181,10 +182,10 @@ static bool load_effects(void) {
     int loaded_count = 0;
     for (int effect = 0; effect < SOUND_EFFECT_COUNT; effect++) {
         if (load_effect(&archive, (SoundEffect)effect) != NULL) loaded_count++;
-        else SDL_Log("Sound effect %s missing: %s not found", EFFECT_NAMES[effect], EFFECT_SOURCES[effect].name);
+        else LOG_WARN("Sound effect %s missing: %s not found", EFFECT_NAMES[effect], EFFECT_SOURCES[effect].name);
     }
 
-    SDL_Log("%d of %d sound effects loaded", loaded_count, SOUND_EFFECT_COUNT);
+    LOG_INFO("%d of %d sound effects loaded", loaded_count, SOUND_EFFECT_COUNT);
     sound_archive_close(&archive);
     platform_close_system_sounds();
     return loaded_count > 0;
@@ -204,13 +205,13 @@ void sound_init(void) {
     memset(s_clips, 0, sizeof(s_clips));
     memset(s_voices, 0, sizeof(s_voices));
     if (!load_effects()) {
-        SDL_Log("No sound effect could be loaded, the interface stays silent");
+        LOG_WARN("No sound effect could be loaded, the interface stays silent");
         free_clips();
         return;
     }
 
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
-        SDL_Log("SDL audio failed: %s", SDL_GetError());
+        LOG_ERROR("SDL audio failed: %s", SDL_GetError());
         free_clips();
         return;
     }
@@ -223,7 +224,7 @@ void sound_init(void) {
     wanted.callback = mix_voices;
     s_device = SDL_OpenAudioDevice(NULL, 0, &wanted, NULL, 0);
     if (s_device == 0) {
-        SDL_Log("SDL_OpenAudioDevice failed: %s", SDL_GetError());
+        LOG_ERROR("SDL_OpenAudioDevice failed: %s", SDL_GetError());
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         free_clips();
         return;

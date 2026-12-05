@@ -5,6 +5,7 @@
 #include "platform/platform.h"
 #include "shared/format.h"
 #include "shared/i18n/i18n.h"
+#include "shared/logger.h"
 #include "ui/draw.h"
 #include "ui/layout.h"
 #include "ui/sound.h"
@@ -374,13 +375,20 @@ static TabRequest handle_power_result(SystemTab *tab, DialogResult result) {
     dialog_close(&tab->power_dialog);
     if (result != DIALOG_RESULT_CONFIRMED) return TAB_REQUEST_NONE;
 
+    static const char *const CHOICE_NAMES[POWER_CHOICE_COUNT] = {
+        [POWER_CHOICE_OFF] = "power off",
+        [POWER_CHOICE_RESTART] = "restart",
+        [POWER_CHOICE_HEKATE] = "restart to Hekate",
+    };
+    LOG_INFO("Power: %s", CHOICE_NAMES[choice]);
+
     bool is_done = false;
     if (choice == POWER_CHOICE_OFF) is_done = platform_power_off();
     else if (choice == POWER_CHOICE_RESTART) is_done = platform_reboot();
     else is_done = platform_reboot_to_hekate();
 
     if (!is_done) {
-        SDL_Log("Power action %d failed", choice);
+        LOG_ERROR("Power: %s failed", CHOICE_NAMES[choice]);
         sound_play(SOUND_EFFECT_ERROR);
     }
 
@@ -783,6 +791,18 @@ static void draw_performance_panel(const SystemTab *tab, Skin *skin, const Theme
 void system_tab_init(SystemTab *tab, TabContext *context) {
     *tab = (SystemTab){ 0 };
     platform_read_system_info(&tab->info);
+
+    // The serial number, the network name and the address stay out of the log, which may be shared
+    const SystemInfo *info = &tab->info;
+    LOG_INFO(
+        "Console: %s%s, firmware %s, Atmosphere %s, Hekate %s, %s",
+        MODEL_NAMES[info->model],
+        info->model == CONSOLE_MODEL_SWITCH_MARIKO ? " (Mariko)" : "",
+        info->firmware[0] != '\0' ? info->firmware : "?",
+        info->atmosphere[0] != '\0' ? info->atmosphere : "?",
+        info->hekate[0] != '\0' ? info->hekate : "none",
+        info->is_emummc ? "emuMMC" : "sysMMC"
+    );
     platform_read_performance(&tab->performance);
     tab->info_timer = INFO_REFRESH_INTERVAL;
     tab->performance_timer = PERFORMANCE_REFRESH_INTERVAL;

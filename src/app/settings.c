@@ -7,6 +7,7 @@
 #include "platform/platform.h"
 #include "shared/file_utils.h"
 #include "shared/ini.h"
+#include "shared/logger.h"
 
 #define SECTION_INTERFACE "interface"
 #define SECTION_GENERAL "general"
@@ -222,7 +223,7 @@ static bool save_file(const char *file_name, bool (*write)(FILE *, const Setting
 
     FILE *file = fopen(temporary_path, "w");
     if (file == NULL) {
-        SDL_Log("Cannot write %s", temporary_path);
+        LOG_ERROR("Cannot write %s", temporary_path);
         return false;
     }
 
@@ -231,14 +232,14 @@ static bool save_file(const char *file_name, bool (*write)(FILE *, const Setting
     is_written = fclose(file) == 0 && is_written;
     if (!is_written) {
         remove(temporary_path);
-        SDL_Log("Cannot write %s", temporary_path);
+        LOG_ERROR("Cannot write %s", temporary_path);
         return false;
     }
 
     // rename does not replace an existing file on Windows nor on the Switch
     remove(path);
     if (rename(temporary_path, path) != 0) {
-        SDL_Log("Cannot replace %s", path);
+        LOG_ERROR("Cannot replace %s", path);
         return false;
     }
 
@@ -309,10 +310,51 @@ bool settings_load(Settings *settings) {
 
 bool settings_save(const Settings *settings) {
     if (!file_create_directories(platform_get_config_directory())) {
-        SDL_Log("Cannot create the config directory %s", platform_get_config_directory());
+        LOG_ERROR("Cannot create the config directory %s", platform_get_config_directory());
         return false;
     }
 
     bool is_saved = save_file(SETTINGS_FILE_NAME, write_settings, settings);
     return save_file(SETTINGS_FAVORITES_FILE_NAME, write_favorites, settings) && is_saved;
+}
+
+/**
+ * @brief Names a switch value for the log.
+ * @param is_on Value.
+ * @return "on" or "off".
+ */
+static const char *get_switch_name(bool is_on) {
+    return is_on ? "on" : "off";
+}
+
+const char *settings_get_tab_name(AppTab tab) {
+    return TAB_NAMES[tab];
+}
+
+void settings_log(const Settings *settings) {
+    LOG_INFO(
+        "Settings: theme %s, language %s, animations %s, sound effects %s, startup tab %s, screen off %d s, %d favorite(s)",
+        THEME_NAMES[settings->theme],
+        LANGUAGE_NAMES[settings->language],
+        get_switch_name(settings->is_animations_enabled),
+        get_switch_name(settings->is_sound_effects_enabled),
+        TAB_NAMES[settings->startup_tab],
+        settings->screen_off_delay,
+        settings->favorite_count
+    );
+}
+
+void settings_log_changes(const Settings *before, const Settings *after) {
+    if (before->theme != after->theme)
+        LOG_INFO("Setting theme: %s -> %s", THEME_NAMES[before->theme], THEME_NAMES[after->theme]);
+    if (before->language != after->language)
+        LOG_INFO("Setting language: %s -> %s", LANGUAGE_NAMES[before->language], LANGUAGE_NAMES[after->language]);
+    if (before->is_animations_enabled != after->is_animations_enabled)
+        LOG_INFO("Setting animations: %s", get_switch_name(after->is_animations_enabled));
+    if (before->is_sound_effects_enabled != after->is_sound_effects_enabled)
+        LOG_INFO("Setting sound effects: %s", get_switch_name(after->is_sound_effects_enabled));
+    if (before->startup_tab != after->startup_tab)
+        LOG_INFO("Setting startup tab: %s -> %s", TAB_NAMES[before->startup_tab], TAB_NAMES[after->startup_tab]);
+    if (before->screen_off_delay != after->screen_off_delay)
+        LOG_INFO("Setting screen off: %d s -> %d s", before->screen_off_delay, after->screen_off_delay);
 }

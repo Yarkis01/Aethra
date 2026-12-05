@@ -22,9 +22,7 @@
 #define BADGE_FONT_SIZE 14
 #define BADGE_PADDING_X 12
 #define BADGE_PADDING_Y 5
-#define BADGE_GAP 12
-#define DRAWING_GAP 16
-#define DRAWING_HEIGHT 90
+#define DRAWING_HEIGHT 118
 #define CONSOLE_LINE_FONT_SIZE 15
 #define CONSOLE_LINE_PADDING 7
 
@@ -50,9 +48,14 @@
 #define GAUGE_LABEL_FONT_SIZE 16
 #define GAUGE_VALUE_FONT_SIZE 22
 #define GAUGE_UNIT_FONT_SIZE 15
-#define GAUGE_PERCENT_WIDTH 64
+/** Space between the unit of a gauge and its percentage column. */
+#define GAUGE_PERCENT_GAP 14
 #define GAUGE_BAR_GAP 8
 #define GAUGE_BAR_HEIGHT 6
+/** Stripes of a bar whose value cannot be read: one every HATCH_PERIOD pixels, HATCH_WIDTH wide. */
+#define HATCH_PERIOD 7
+#define HATCH_WIDTH 3
+#define HATCH_ALPHA 0x60
 #define CORE_BAR_GAP 4
 #define GAUGE_COUNT 3
 #define SENSOR_PADDING_TOP 16
@@ -63,7 +66,6 @@
 
 #define INFO_REFRESH_INTERVAL 10.0f
 #define PERFORMANCE_REFRESH_INTERVAL 1.0f
-#define BUTTON_LIGHT_DURATION 0.18f
 
 #define DIALOG_WIDTH 480
 #define TEXT_LENGTH 64
@@ -73,6 +75,11 @@
 #define DRAWING_VIEW_HEIGHT 118.0f
 #define DRAWING_KNOB_RADIUS 7.0f
 #define DRAWING_BUTTON_RADIUS 5.5f
+/** Farthest the knob of a stick moves from the center of its well. */
+#define DRAWING_KNOB_TRAVEL 4.0f
+/** Deflection from which a stick lights up. */
+#define DRAWING_STICK_THRESHOLD 0.25f
+#define DRAWING_SMALL_BUTTON_RADIUS 3.0f
 
 /**
  * @brief Point of the console drawing, in its own units.
@@ -82,18 +89,18 @@ typedef struct {
     float y;
 } DrawingPoint;
 
-// Buttons of the drawing in the order of SystemTab.button_timers: A, B, X, Y, up, down, left, right
-static const DrawingPoint BUTTON_POSITIONS[SYSTEM_DRAWN_BUTTON_COUNT] = {
+/** Round buttons of the drawing: A, B, X, Y and the four directions, in the order of ControllerButton. */
+#define ROUND_BUTTON_COUNT 8
+
+static const DrawingPoint BUTTON_POSITIONS[ROUND_BUTTON_COUNT] = {
     { 283, 34 }, { 273, 44 }, { 273, 24 }, { 263, 34 },
     { 31, 64 }, { 31, 84 }, { 21, 74 }, { 41, 74 },
 };
 
-static const Action BUTTON_ACTIONS[SYSTEM_DRAWN_BUTTON_COUNT] = {
-    ACTION_CONFIRM, ACTION_BACK, ACTION_MENU, ACTION_QUICK,
-    ACTION_UP, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT,
-};
-
-static const DrawingPoint KNOB_POSITIONS[] = { { 31, 34 }, { 273, 80 } };
+static const DrawingPoint LEFT_KNOB_POSITION = { 31, 34 };
+static const DrawingPoint RIGHT_KNOB_POSITION = { 273, 80 };
+static const DrawingPoint MINUS_POSITION = { 50, 14 };
+static const DrawingPoint PLUS_POSITION = { 254, 14 };
 
 static const char *const MODEL_NAMES[] = {
     [CONSOLE_MODEL_UNKNOWN] = "Switch",
@@ -297,6 +304,12 @@ static void render_performance_texts(SystemTab *tab, Skin *skin) {
     format_percent(percent, sizeof(percent), has_ram ? (int)(performance->ram_used * 100 / performance->ram_total) : SYSTEM_VALUE_UNKNOWN);
     set_gauge(&tab->ram, skin, STR_PERFORMANCE_RAM, has_ram ? value : UNKNOWN_TEXT, has_ram ? unit : "", percent);
 
+    // The widest percentage sets the column, so that values never run into it whatever the font
+    int widest = 0;
+    format_percent(percent, sizeof(percent), 100);
+    TTF_SizeUTF8(skin_get_font(skin, GAUGE_VALUE_FONT_SIZE, true), percent, &widest, NULL);
+    tab->percent_column_width = widest + GAUGE_PERCENT_GAP;
+
     const StringId labels[SYSTEM_SENSOR_COUNT] = { STR_PERFORMANCE_CHIP, STR_PERFORMANCE_BOARD, STR_PERFORMANCE_BATTERY, STR_PERFORMANCE_FAN };
     char readings[SYSTEM_SENSOR_COUNT][TEXT_LENGTH];
     format_reading(readings[0], TEXT_LENGTH, performance->chip_celsius, "°C");
@@ -327,7 +340,15 @@ static void open_power_dialog(SystemTab *tab, TabContext *context) {
         .width = DIALOG_WIDTH,
     };
     content.items[POWER_CHOICE_OFF] = (DialogItem){ ICON_POWER_OFF, STR_POWER_OFF, STR_POWER_OFF_HINT, true, false };
-    content.items[POWER_CHOICE_RESTART] = (DialogItem){ ICON_RESTART, STR_POWER_RESTART, STR_POWER_RESTART_HINT, true, false };
+    // On Mariko the modchip starts Hekate on any reboot, so restarting straight into Atmosphère is impossible
+    bool is_mariko = platform_is_mariko();
+    content.items[POWER_CHOICE_RESTART] = (DialogItem){
+        ICON_RESTART,
+        STR_POWER_RESTART,
+        STR_POWER_RESTART_HINT,
+        !is_mariko,
+        false,
+    };
     content.items[POWER_CHOICE_HEKATE] = (DialogItem){
         ICON_REBOOT_HEKATE,
         STR_POWER_HEKATE,
@@ -414,7 +435,60 @@ static void draw_lines(
 }
 
 /**
- * @brief Draws the console, its buttons lighting up when they are pressed.
+ * @brief Tells whether a button of the controller is held.
+ * @param controller State of the controller.
+ * @param button Button to check.
+ * @return true if the button is held.
+ */
+static bool is_controller_button_held(const ControllerState *controller, ControllerButton button) {
+    return (controller->held_buttons & (1u << button)) != 0;
+}
+
+/**
+ * @brief Draws a disc of the drawing.
+ * @param skin Skin providing the shapes.
+ * @param x Left edge of the drawing.
+ * @param y Top edge of the drawing.
+ * @param center Center of the disc, in drawing units.
+ * @param radius Radius of the disc, in drawing units.
+ * @param color Color of the disc.
+ */
+static void draw_disc(Skin *skin, float x, float y, DrawingPoint center, float radius, SDL_Color color) {
+    float scale = DRAWING_HEIGHT / DRAWING_VIEW_HEIGHT;
+    float size = radius * scale;
+    SDL_FRect rect = { x + center.x * scale - size, y + center.y * scale - size, size * 2, size * 2 };
+    draw_rounded_rect(skin, rect, (int)(size + 0.5f), color);
+}
+
+/**
+ * @brief Draws the knob of a stick, moved like the stick and lit when it is pushed or clicked.
+ * @param skin Skin providing the shapes.
+ * @param theme Theme providing the colors.
+ * @param x Left edge of the drawing.
+ * @param y Top edge of the drawing.
+ * @param center Center of the well, in drawing units.
+ * @param stick_x Horizontal position of the stick, from -1 to 1.
+ * @param stick_y Vertical position of the stick, from -1 to 1.
+ * @param is_clicked true when the stick is pressed down.
+ */
+static void draw_knob(
+    Skin *skin,
+    const Theme *theme,
+    float x,
+    float y,
+    DrawingPoint center,
+    float stick_x,
+    float stick_y,
+    bool is_clicked
+) {
+    bool is_moved = SDL_fabsf(stick_x) > DRAWING_STICK_THRESHOLD || SDL_fabsf(stick_y) > DRAWING_STICK_THRESHOLD;
+    DrawingPoint knob = { center.x + stick_x * DRAWING_KNOB_TRAVEL, center.y + stick_y * DRAWING_KNOB_TRAVEL };
+    SDL_Color color = is_clicked || is_moved ? theme->colors.accent : theme->colors.text_secondary;
+    draw_disc(skin, x, y, knob, DRAWING_KNOB_RADIUS, color);
+}
+
+/**
+ * @brief Draws the console as it is held: every button lights up while it is pressed, the sticks follow the thumbs.
  * @param tab Tab.
  * @param skin Skin providing the icons and shapes.
  * @param theme Theme providing the colors.
@@ -422,28 +496,27 @@ static void draw_lines(
  * @param y Top edge of the drawing.
  */
 static void draw_console(const SystemTab *tab, Skin *skin, const Theme *theme, float x, float y) {
+    const ControllerState *controller = &tab->controller;
+
     draw_icon(skin, ICON_CONSOLE_BODY, DRAWING_HEIGHT, x, y, theme->colors.surface_raised);
     draw_icon(skin, ICON_CONSOLE_WELLS, DRAWING_HEIGHT, x, y, theme->colors.background);
     draw_icon(skin, ICON_CONSOLE_OUTLINE, DRAWING_HEIGHT, x, y, theme->colors.text_secondary);
 
-    float scale = DRAWING_HEIGHT / DRAWING_VIEW_HEIGHT;
-    float knob = DRAWING_KNOB_RADIUS * scale;
-    for (size_t index = 0; index < sizeof(KNOB_POSITIONS) / sizeof(KNOB_POSITIONS[0]); index++) {
-        SDL_FRect rect = { x + KNOB_POSITIONS[index].x * scale - knob, y + KNOB_POSITIONS[index].y * scale - knob, knob * 2, knob * 2 };
-        draw_rounded_rect(skin, rect, (int)(knob + 0.5f), theme->colors.text_secondary);
-    }
+    draw_knob(skin, theme, x, y, LEFT_KNOB_POSITION, controller->left_x, controller->left_y, is_controller_button_held(controller, CONTROLLER_BUTTON_LEFT_STICK));
+    draw_knob(skin, theme, x, y, RIGHT_KNOB_POSITION, controller->right_x, controller->right_y, is_controller_button_held(controller, CONTROLLER_BUTTON_RIGHT_STICK));
 
-    float button = DRAWING_BUTTON_RADIUS * scale;
-    for (int index = 0; index < SYSTEM_DRAWN_BUTTON_COUNT; index++) {
-        if (tab->button_timers[index] <= 0.0f) continue;
+    SDL_Color minus_color = is_controller_button_held(controller, CONTROLLER_BUTTON_MINUS) ? theme->colors.accent : theme->colors.text_secondary;
+    SDL_Color plus_color = is_controller_button_held(controller, CONTROLLER_BUTTON_PLUS) ? theme->colors.accent : theme->colors.text_secondary;
+    draw_disc(skin, x, y, MINUS_POSITION, DRAWING_SMALL_BUTTON_RADIUS, minus_color);
+    draw_disc(skin, x, y, PLUS_POSITION, DRAWING_SMALL_BUTTON_RADIUS, plus_color);
 
-        SDL_FRect rect = { x + BUTTON_POSITIONS[index].x * scale - button, y + BUTTON_POSITIONS[index].y * scale - button, button * 2, button * 2 };
-        draw_rounded_rect(skin, rect, (int)(button + 0.5f), theme->colors.accent);
+    for (int index = 0; index < ROUND_BUTTON_COUNT; index++) {
+        if (is_controller_button_held(controller, (ControllerButton)index)) draw_disc(skin, x, y, BUTTON_POSITIONS[index], DRAWING_BUTTON_RADIUS, theme->colors.accent);
     }
 }
 
 /**
- * @brief Draws the console panel: model, MMC badge, drawing and versions.
+ * @brief Draws the console panel: MMC badge on the title line, model, drawing and versions.
  * @param tab Tab.
  * @param skin Skin providing the shapes and icons.
  * @param theme Theme providing the colors.
@@ -453,22 +526,28 @@ static void draw_console_panel(const SystemTab *tab, Skin *skin, const Theme *th
     draw_panel(skin, theme, panel, &tab->console_title, PANEL_PADDING_Y);
 
     float x = panel.x + PANEL_PADDING_X;
-    float y = panel.y + PANEL_PADDING_Y + TITLE_HEIGHT + MODEL_GAP;
-    draw_text(skin->renderer, &tab->model, x, y, theme->colors.text_primary);
+    float right = panel.x + panel.w - PANEL_PADDING_X;
 
-    SDL_FRect badge = {
-        x + tab->model.width + BADGE_GAP,
-        y + (tab->model.height - tab->mmc_badge.height - BADGE_PADDING_Y * 2) / 2.0f,
-        tab->mmc_badge.width + BADGE_PADDING_X * 2,
-        tab->mmc_badge.height + BADGE_PADDING_Y * 2,
-    };
+    // The badge sits at the end of the title line, so that a long model name never pushes it out of the panel
+    float badge_width = tab->mmc_badge.width + BADGE_PADDING_X * 2;
+    float badge_height = tab->mmc_badge.height + BADGE_PADDING_Y * 2;
+    SDL_FRect badge = { right - badge_width, panel.y + PANEL_PADDING_Y + (TITLE_HEIGHT - badge_height) / 2.0f, badge_width, badge_height };
     draw_rounded_rect(skin, badge, THEME_RADIUS_INNER, theme->colors.accent_soft);
     draw_text(skin->renderer, &tab->mmc_badge, badge.x + BADGE_PADDING_X, badge.y + BADGE_PADDING_Y, theme->colors.accent);
 
-    draw_console(tab, skin, theme, x, y + tab->model.height + DRAWING_GAP);
+    float model_y = panel.y + PANEL_PADDING_Y + TITLE_HEIGHT + MODEL_GAP;
+    draw_text(skin->renderer, &tab->model, x, model_y, theme->colors.text_primary);
 
-    float right = panel.x + panel.w - PANEL_PADDING_X;
+    // The drawing is centered in the room left between the model and the lines
     float bottom = panel.y + panel.h - PANEL_PADDING_Y;
+    float line_height = tab->console_lines[0].label.height + CONSOLE_LINE_PADDING * 2;
+    float lines_top = bottom - (line_height * SYSTEM_CONSOLE_LINE_COUNT - CONSOLE_LINE_PADDING);
+    float room_top = model_y + tab->model.height;
+    float drawing_width = icons_get_width(ICON_CONSOLE_BODY, DRAWING_HEIGHT);
+    float drawing_x = x + (right - x - drawing_width) / 2.0f;
+    float drawing_y = room_top + (lines_top - room_top - DRAWING_HEIGHT) / 2.0f;
+    draw_console(tab, skin, theme, drawing_x, drawing_y);
+
     draw_lines(skin, theme, tab->console_lines, SYSTEM_CONSOLE_LINE_COUNT, x, right, bottom, CONSOLE_LINE_PADDING, theme->colors.text_primary, -1);
 }
 
@@ -501,8 +580,10 @@ static void draw_storage(
         draw_icon(skin, ICON_SD_CARD, STORAGE_ICON_HEIGHT, x, y, theme->colors.surface_raised);
         draw_icon_bottom(skin, ICON_SD_CARD, STORAGE_ICON_HEIGHT, x, y, cut, theme->colors.accent);
     } else {
+        // The pins fill with the body, so that the whole chip reads as one gauge
         draw_icon(skin, ICON_CHIP_PINS, STORAGE_ICON_HEIGHT, x, y, theme->colors.surface_raised);
         draw_icon(skin, ICON_CHIP_BODY, STORAGE_ICON_HEIGHT, x, y, theme->colors.surface_raised);
+        draw_icon_bottom(skin, ICON_CHIP_PINS, STORAGE_ICON_HEIGHT, x, y, cut, theme->colors.accent);
         draw_icon_bottom(skin, ICON_CHIP_BODY, STORAGE_ICON_HEIGHT, x, y, cut, theme->colors.accent);
     }
 
@@ -582,6 +663,37 @@ static void draw_bar(Skin *skin, const Theme *theme, SDL_FRect rect, int percent
 }
 
 /**
+ * @brief Draws an empty bar crossed by diagonal stripes, for a value the console does not report.
+ * @param skin Skin providing the shapes.
+ * @param theme Theme providing the colors.
+ * @param rect Area of the bar.
+ */
+static void draw_unavailable_bar(Skin *skin, const Theme *theme, SDL_FRect rect) {
+    SDL_Renderer *renderer = skin->renderer;
+    draw_rounded_rect(skin, rect, GAUGE_BAR_HEIGHT / 2, theme->colors.surface_raised);
+
+    // The stripes stop before the rounded ends
+    SDL_Rect clip = { (int)(rect.x + rect.h / 2.0f), (int)rect.y, (int)(rect.w - rect.h), (int)rect.h };
+    SDL_RenderSetClipRect(renderer, &clip);
+
+    SDL_Color color = theme->colors.text_secondary;
+    color.a = HATCH_ALPHA;
+    const int indices[6] = { 0, 1, 2, 0, 2, 3 };
+    float bottom = rect.y + rect.h;
+    for (float left = rect.x - rect.h; left < rect.x + rect.w; left += HATCH_PERIOD) {
+        SDL_Vertex stripe[4] = {
+            { { left, bottom }, color, { 0.0f, 0.0f } },
+            { { left + HATCH_WIDTH, bottom }, color, { 0.0f, 0.0f } },
+            { { left + HATCH_WIDTH + rect.h, rect.y }, color, { 0.0f, 0.0f } },
+            { { left + rect.h, rect.y }, color, { 0.0f, 0.0f } },
+        };
+        SDL_RenderGeometry(renderer, NULL, stripe, 4, indices, 6);
+    }
+
+    SDL_RenderSetClipRect(renderer, NULL);
+}
+
+/**
  * @brief Draws the header line of a gauge: label on the left, value, unit and percentage on the right.
  * @param gauge Texts of the gauge.
  * @param skin Skin providing the fonts.
@@ -589,12 +701,21 @@ static void draw_bar(Skin *skin, const Theme *theme, SDL_FRect rect, int percent
  * @param left Left edge.
  * @param right Right edge.
  * @param y Top edge.
+ * @param percent_width Width of the percentage column, kept even when the gauge has no percentage.
  * @return Bottom edge of the line.
  */
-static float draw_gauge_header(const SystemGaugeTexts *gauge, Skin *skin, const Theme *theme, float left, float right, float y) {
+static float draw_gauge_header(
+    const SystemGaugeTexts *gauge,
+    Skin *skin,
+    const Theme *theme,
+    float left,
+    float right,
+    float y,
+    float percent_width
+) {
     float baseline_height = gauge->value.height;
     float percent_x = right - gauge->percent.width;
-    float unit_x = gauge->percent.width > 0 ? right - GAUGE_PERCENT_WIDTH - gauge->unit.width : right - gauge->unit.width;
+    float unit_x = right - percent_width - gauge->unit.width;
     float value_x = unit_x - (gauge->unit.width > 0 ? 5.0f : 0.0f) - gauge->value.width;
 
     draw_text(skin->renderer, &gauge->label, left, y + baseline_height - gauge->label.height - 2, theme->colors.text_secondary);
@@ -626,7 +747,8 @@ static void draw_performance_panel(const SystemTab *tab, Skin *skin, const Theme
     float spacing = (sensors_top - title_bottom - gauge_height * GAUGE_COUNT) / (GAUGE_COUNT + 1);
 
     float y = title_bottom + spacing;
-    float bar_y = draw_gauge_header(&tab->cpu, skin, theme, left, right, y) + GAUGE_BAR_GAP;
+    float percent_width = tab->percent_column_width;
+    float bar_y = draw_gauge_header(&tab->cpu, skin, theme, left, right, y, percent_width) + GAUGE_BAR_GAP;
     float core_width = (right - left - CORE_BAR_GAP * (SYSTEM_CPU_CORE_COUNT - 1)) / SYSTEM_CPU_CORE_COUNT;
     for (int core = 0; core < SYSTEM_CPU_CORE_COUNT; core++) {
         SDL_FRect bar = { left + core * (core_width + CORE_BAR_GAP), bar_y, core_width, GAUGE_BAR_HEIGHT };
@@ -634,10 +756,11 @@ static void draw_performance_panel(const SystemTab *tab, Skin *skin, const Theme
     }
 
     y += gauge_height + spacing;
-    draw_gauge_header(&tab->gpu, skin, theme, left, right, y);
+    bar_y = draw_gauge_header(&tab->gpu, skin, theme, left, right, y, percent_width) + GAUGE_BAR_GAP;
+    draw_unavailable_bar(skin, theme, (SDL_FRect){ left, bar_y, right - left, GAUGE_BAR_HEIGHT });
 
     y += gauge_height + spacing;
-    bar_y = draw_gauge_header(&tab->ram, skin, theme, left, right, y) + GAUGE_BAR_GAP;
+    bar_y = draw_gauge_header(&tab->ram, skin, theme, left, right, y, percent_width) + GAUGE_BAR_GAP;
     int ram_percent = tab->performance.ram_total > 0 ? (int)(tab->performance.ram_used * 100 / tab->performance.ram_total) : 0;
     draw_bar(skin, theme, (SDL_FRect){ left, bar_y, right - left, GAUGE_BAR_HEIGHT }, ram_percent);
 
@@ -721,11 +844,11 @@ void system_tab_refresh_texts(SystemTab *tab, TabContext *context) {
     dialog_refresh_texts(&tab->power_dialog, skin);
 }
 
-void system_tab_update(SystemTab *tab, TabContext *context, float delta_time, bool is_visible) {
-    for (int index = 0; index < SYSTEM_DRAWN_BUTTON_COUNT; index++) {
-        if (tab->button_timers[index] > 0.0f) tab->button_timers[index] -= delta_time;
-    }
+void system_tab_set_controller(SystemTab *tab, const ControllerState *controller) {
+    tab->controller = *controller;
+}
 
+void system_tab_update(SystemTab *tab, TabContext *context, float delta_time, bool is_visible) {
     if (!is_visible) return;
 
     tab->performance_timer -= delta_time;
@@ -745,11 +868,6 @@ void system_tab_update(SystemTab *tab, TabContext *context, float delta_time, bo
 
 TabRequest system_tab_handle_actions(SystemTab *tab, TabContext *context, uint32_t actions) {
     if (tab->power_dialog.is_open) return handle_power_result(tab, dialog_handle_actions(&tab->power_dialog, actions));
-
-    // The drawing answers every button, a small sign that the controller works
-    for (int index = 0; index < SYSTEM_DRAWN_BUTTON_COUNT; index++) {
-        if (actions & (1u << BUTTON_ACTIONS[index])) tab->button_timers[index] = BUTTON_LIGHT_DURATION;
-    }
 
     if (actions & (1u << ACTION_MENU)) open_power_dialog(tab, context);
     return TAB_REQUEST_NONE;

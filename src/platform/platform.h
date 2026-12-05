@@ -47,6 +47,42 @@ typedef enum {
 } Action;
 
 /**
+ * @brief Physical buttons of the controller, read as they are, whatever the action they trigger.
+ */
+typedef enum {
+    CONTROLLER_BUTTON_A,
+    CONTROLLER_BUTTON_B,
+    CONTROLLER_BUTTON_X,
+    CONTROLLER_BUTTON_Y,
+    CONTROLLER_BUTTON_UP,
+    CONTROLLER_BUTTON_DOWN,
+    CONTROLLER_BUTTON_LEFT,
+    CONTROLLER_BUTTON_RIGHT,
+    CONTROLLER_BUTTON_LEFT_STICK,
+    CONTROLLER_BUTTON_RIGHT_STICK,
+    CONTROLLER_BUTTON_L,
+    CONTROLLER_BUTTON_R,
+    CONTROLLER_BUTTON_ZL,
+    CONTROLLER_BUTTON_ZR,
+    CONTROLLER_BUTTON_MINUS,
+    CONTROLLER_BUTTON_PLUS,
+    CONTROLLER_BUTTON_COUNT
+} ControllerButton;
+
+/**
+ * @brief Raw state of the controller, shown on the console drawing of the system tab.
+ */
+typedef struct {
+    /** Bit mask of the buttons held, one bit per ControllerButton. */
+    uint32_t held_buttons;
+    /** Position of the sticks, from -1 to 1, y pointing down. */
+    float left_x;
+    float left_y;
+    float right_x;
+    float right_y;
+} ControllerState;
+
+/**
  * @brief Kinds of pointer events (touch screen on Switch, mouse on desktop).
  */
 typedef enum {
@@ -70,6 +106,7 @@ typedef struct {
 typedef struct {
     /** Bit mask of the actions currently held, one bit per Action. */
     uint32_t held_actions;
+    ControllerState controller;
     bool is_quit_requested;
     PointerEvent pointer_events[PLATFORM_MAX_POINTER_EVENTS];
     int pointer_event_count;
@@ -182,6 +219,12 @@ void platform_read_system_info(SystemInfo *info);
  * @param info Readings to fill.
  */
 void platform_read_performance(PerformanceInfo *info);
+
+/**
+ * @brief Tells whether the console has the Mariko chip, whose modchip starts Hekate on every reboot.
+ * @return true on Mariko consoles (and when the type cannot be read).
+ */
+bool platform_is_mariko(void);
 
 /**
  * @brief Tells whether the console can restart into Hekate.

@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define GIGABYTE (1024ull * 1024ull * 1024ull)
@@ -47,6 +48,11 @@ void platform_read_performance(PerformanceInfo *info) {
     info->board_celsius = 41;
     info->battery_celsius = 32;
     info->fan_percent = 32;
+}
+
+bool platform_is_mariko(void) {
+    // Set AETHRA_MARIKO to see the menus of a Mariko console in the simulator
+    return getenv("AETHRA_MARIKO") != NULL;
 }
 
 bool platform_is_hekate_available(void) {

@@ -8,6 +8,7 @@
 
 #include "app/tab_context.h"
 #include "features/homebrew/homebrew_library.h"
+#include "ui/components/dialog.h"
 #include "ui/components/footer.h"
 #include "ui/text_texture.h"
 
@@ -25,10 +26,12 @@ typedef struct {
     /** Initials shown on a colored square when the homebrew has no icon. */
     TextTexture monogram;
     SDL_Color color;
+    /** Size of the tile, 1 at rest, growing while it has the focus. */
+    float scale;
 } HomebrewTile;
 
 /**
- * @brief Texts of the card of the focused homebrew.
+ * @brief Texts of the strip that describes the focused homebrew, under the grid.
  */
 typedef struct {
     TextTexture name;
@@ -37,10 +40,12 @@ typedef struct {
     TextTexture version;
     TextTexture size;
     TextTexture path;
-} HomebrewCardTexts;
+    /** Initials at the size of the strip icon, for a homebrew without icon. */
+    TextTexture monogram;
+} HomebrewDetailTexts;
 
 /**
- * @brief Homebrew tab: favorites, then every other homebrew, in a grid whose focused tile opens into a card.
+ * @brief Homebrew tab: favorites, then every other homebrew, in a grid of tiles described by a strip below it.
  */
 typedef struct {
     HomebrewLibrary library;
@@ -52,8 +57,17 @@ typedef struct {
     /** Vertical scroll of the grid, animated toward scroll_target. */
     float scroll;
     float scroll_target;
+    /** Position of the focus outline in the grid, moved by a spring toward the focused tile. */
+    float focus_x;
+    float focus_y;
+    float focus_velocity_x;
+    float focus_velocity_y;
+    /** false until the outline has been put on its first tile, which it reaches without moving. */
+    bool is_focus_placed;
     /** Next tile whose icon is loaded; icons load a few per frame so that the tab opens at once. */
     int next_icon_index;
+    /** Options of the focused homebrew, opened with X. */
+    Dialog menu;
 
     TextTexture favorites_title;
     TextTexture favorites_count;
@@ -61,11 +75,11 @@ typedef struct {
     TextTexture all_count;
     TextTexture empty_title;
     TextTexture empty_message;
-    HomebrewCardTexts card;
+    HomebrewDetailTexts details;
 } HomebrewTab;
 
 /**
- * @brief Lists the homebrews of the microSD and builds the grid.
+ * @brief Lists the homebrews of the microSD, Aethra excepted, and builds the grid.
  * @param tab Tab to initialize.
  * @param context Shared resources and settings.
  */
@@ -85,7 +99,7 @@ void homebrew_tab_destroy(HomebrewTab *tab);
 void homebrew_tab_refresh_texts(HomebrewTab *tab, TabContext *context);
 
 /**
- * @brief Loads a few icons and moves the scroll toward the focused tile.
+ * @brief Loads a few icons and moves the scroll, the focus outline and the tile sizes forward.
  * @param tab Tab to update.
  * @param context Shared resources and settings.
  * @param delta_time Time elapsed since the previous frame, in seconds.
@@ -93,7 +107,7 @@ void homebrew_tab_refresh_texts(HomebrewTab *tab, TabContext *context);
 void homebrew_tab_update(HomebrewTab *tab, TabContext *context, float delta_time);
 
 /**
- * @brief Handles the buttons: move in the grid, A launches, Y adds or removes a favorite.
+ * @brief Handles the buttons: move in the grid, A launches, X opens the options, Y adds or removes a favorite.
  * @param tab Tab.
  * @param context Shared resources and settings, changed in place.
  * @param actions Bit mask of the triggered actions.
@@ -112,6 +126,13 @@ TabRequest homebrew_tab_handle_actions(HomebrewTab *tab, TabContext *context, ui
 TabRequest homebrew_tab_handle_tap(HomebrewTab *tab, TabContext *context, float x, float y);
 
 /**
+ * @brief Tells whether the options of a homebrew are open, which keeps the tabs from changing.
+ * @param tab Tab.
+ * @return true while the menu is open.
+ */
+bool homebrew_tab_is_modal(const HomebrewTab *tab);
+
+/**
  * @brief Gets the buttons to list in the footer.
  * @param tab Tab.
  * @return The labels.
@@ -119,10 +140,17 @@ TabRequest homebrew_tab_handle_tap(HomebrewTab *tab, TabContext *context, float 
 FooterLabels homebrew_tab_get_footer_labels(const HomebrewTab *tab);
 
 /**
- * @brief Draws the grid, or a message when the microSD has no homebrew.
+ * @brief Draws the grid and the strip of the focused homebrew, or a message when the microSD has no homebrew.
  * @param tab Tab to draw.
  * @param context Shared resources and settings.
  */
 void homebrew_tab_draw(const HomebrewTab *tab, TabContext *context);
+
+/**
+ * @brief Draws the options menu over everything else, when it is open.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+void homebrew_tab_draw_dialog(const HomebrewTab *tab, TabContext *context);
 
 #endif

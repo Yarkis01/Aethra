@@ -8,6 +8,9 @@
 /** Name of the settings file, inside the config directory of the platform. */
 #define SETTINGS_FILE_NAME "settings.ini"
 
+/** File of the config folder holding the favorite homebrews. */
+#define SETTINGS_FAVORITES_FILE_NAME "favorites.ini"
+
 /** Longest delay accepted before the screen turns off, in seconds. */
 #define SETTINGS_MAX_SCREEN_OFF_DELAY 3600
 
@@ -92,16 +95,16 @@ bool settings_is_favorite(const Settings *settings, const char *path);
 bool settings_toggle_favorite(Settings *settings, const char *path);
 
 /**
- * @brief Reads the settings file. Missing or invalid values keep their defaults.
+ * @brief Reads the settings file and the favorites file. Missing or invalid values keep their defaults.
  * @param settings Settings to fill.
  * @return true if the file was read, false if it does not exist yet or cannot be opened.
  */
 bool settings_load(Settings *settings);
 
 /**
- * @brief Writes the settings file, creating its folder if needed.
+ * @brief Writes the settings file and the favorites file, creating their folder if needed.
  *
- * The file is first written next to the old one, then swapped in, so that a crash never leaves it half written.
+ * Each file is first written next to the old one, then swapped in, so that a crash never leaves it half written.
  *
  * @param settings Settings to write.
  * @return true on success, false otherwise.

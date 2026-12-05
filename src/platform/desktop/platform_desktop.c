@@ -12,6 +12,7 @@
 
 #define WINDOW_TITLE "Aethra (simulator)"
 #define STICK_DEAD_ZONE 16000
+#define STICK_MAX 32767.0f
 
 // Mirrors the layout of the Switch SD card next to the executable
 #define SD_ROOT_SUBDIRECTORY "sdmc"
@@ -165,6 +166,80 @@ static uint32_t read_controller_actions(void) {
     return held;
 }
 
+// Controller button of each ControllerButton
+static const SDL_GameControllerButton GAME_CONTROLLER_BUTTONS[CONTROLLER_BUTTON_COUNT] = {
+    [CONTROLLER_BUTTON_A] = SDL_CONTROLLER_BUTTON_A,
+    [CONTROLLER_BUTTON_B] = SDL_CONTROLLER_BUTTON_B,
+    [CONTROLLER_BUTTON_X] = SDL_CONTROLLER_BUTTON_X,
+    [CONTROLLER_BUTTON_Y] = SDL_CONTROLLER_BUTTON_Y,
+    [CONTROLLER_BUTTON_UP] = SDL_CONTROLLER_BUTTON_DPAD_UP,
+    [CONTROLLER_BUTTON_DOWN] = SDL_CONTROLLER_BUTTON_DPAD_DOWN,
+    [CONTROLLER_BUTTON_LEFT] = SDL_CONTROLLER_BUTTON_DPAD_LEFT,
+    [CONTROLLER_BUTTON_RIGHT] = SDL_CONTROLLER_BUTTON_DPAD_RIGHT,
+    [CONTROLLER_BUTTON_LEFT_STICK] = SDL_CONTROLLER_BUTTON_LEFTSTICK,
+    [CONTROLLER_BUTTON_RIGHT_STICK] = SDL_CONTROLLER_BUTTON_RIGHTSTICK,
+    [CONTROLLER_BUTTON_L] = SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
+    [CONTROLLER_BUTTON_R] = SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
+    // The triggers are axes, read apart
+    [CONTROLLER_BUTTON_ZL] = SDL_CONTROLLER_BUTTON_INVALID,
+    [CONTROLLER_BUTTON_ZR] = SDL_CONTROLLER_BUTTON_INVALID,
+    [CONTROLLER_BUTTON_MINUS] = SDL_CONTROLLER_BUTTON_BACK,
+    [CONTROLLER_BUTTON_PLUS] = SDL_CONTROLLER_BUTTON_START,
+};
+
+// Button lit on the drawing by each action triggered from the keyboard or a script
+static const ControllerButton ACTION_CONTROLLER_BUTTONS[ACTION_COUNT] = {
+    [ACTION_UP] = CONTROLLER_BUTTON_UP,
+    [ACTION_DOWN] = CONTROLLER_BUTTON_DOWN,
+    [ACTION_LEFT] = CONTROLLER_BUTTON_LEFT,
+    [ACTION_RIGHT] = CONTROLLER_BUTTON_RIGHT,
+    [ACTION_CONFIRM] = CONTROLLER_BUTTON_A,
+    [ACTION_BACK] = CONTROLLER_BUTTON_B,
+    [ACTION_MENU] = CONTROLLER_BUTTON_X,
+    [ACTION_QUICK] = CONTROLLER_BUTTON_Y,
+    [ACTION_PREVIOUS_TAB] = CONTROLLER_BUTTON_L,
+    [ACTION_NEXT_TAB] = CONTROLLER_BUTTON_R,
+    [ACTION_SCREEN_OFF] = CONTROLLER_BUTTON_MINUS,
+    [ACTION_QUIT] = CONTROLLER_BUTTON_PLUS,
+};
+
+/**
+ * @brief Reads the buttons and sticks of the game controller.
+ * @param controller State to fill; left empty when no controller is connected.
+ */
+static void read_game_controller_state(ControllerState *controller) {
+    *controller = (ControllerState){ 0 };
+    if (s_controller == NULL) return;
+
+    for (int button = 0; button < CONTROLLER_BUTTON_COUNT; button++) {
+        SDL_GameControllerButton controller_button = GAME_CONTROLLER_BUTTONS[button];
+        if (controller_button == SDL_CONTROLLER_BUTTON_INVALID) continue;
+
+        if (SDL_GameControllerGetButton(s_controller, controller_button)) controller->held_buttons |= 1u << button;
+    }
+
+    if (SDL_GameControllerGetAxis(s_controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > STICK_DEAD_ZONE)
+        controller->held_buttons |= 1u << CONTROLLER_BUTTON_ZL;
+    if (SDL_GameControllerGetAxis(s_controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > STICK_DEAD_ZONE)
+        controller->held_buttons |= 1u << CONTROLLER_BUTTON_ZR;
+
+    controller->left_x = SDL_GameControllerGetAxis(s_controller, SDL_CONTROLLER_AXIS_LEFTX) / STICK_MAX;
+    controller->left_y = SDL_GameControllerGetAxis(s_controller, SDL_CONTROLLER_AXIS_LEFTY) / STICK_MAX;
+    controller->right_x = SDL_GameControllerGetAxis(s_controller, SDL_CONTROLLER_AXIS_RIGHTX) / STICK_MAX;
+    controller->right_y = SDL_GameControllerGetAxis(s_controller, SDL_CONTROLLER_AXIS_RIGHTY) / STICK_MAX;
+}
+
+/**
+ * @brief Lights the buttons matching actions, so that the keyboard and the scripts show on the drawing too.
+ * @param controller State to complete.
+ * @param actions Bit mask of the actions.
+ */
+static void add_actions_to_controller(ControllerState *controller, uint32_t actions) {
+    for (int action = 0; action < ACTION_COUNT; action++) {
+        if (actions & (1u << action)) controller->held_buttons |= 1u << ACTION_CONTROLLER_BUTTONS[action];
+    }
+}
+
 bool platform_init(PlatformContext *context) {
     context->window = NULL;
     context->renderer = NULL;
@@ -249,8 +324,12 @@ void platform_poll_input(PlatformInput *input) {
         handle_event(&event, input);
     }
 
-    input->held_actions = read_keyboard_actions() | read_controller_actions();
+    uint32_t controller_actions = read_controller_actions();
+    input->held_actions = read_keyboard_actions() | controller_actions;
     input_script_poll(input);
+
+    read_game_controller_state(&input->controller);
+    add_actions_to_controller(&input->controller, input->held_actions & ~controller_actions);
 }
 
 void platform_present(PlatformContext *context) {

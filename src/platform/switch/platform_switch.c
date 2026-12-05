@@ -7,8 +7,12 @@
 #define JOY_B 1
 #define JOY_X 2
 #define JOY_Y 3
+#define JOY_LEFT_STICK 4
+#define JOY_RIGHT_STICK 5
 #define JOY_L 6
 #define JOY_R 7
+#define JOY_ZL 8
+#define JOY_ZR 9
 #define JOY_PLUS 10
 #define JOY_MINUS 11
 #define JOY_DPAD_LEFT 12
@@ -18,7 +22,10 @@
 
 #define JOY_AXIS_LEFT_X 0
 #define JOY_AXIS_LEFT_Y 1
+#define JOY_AXIS_RIGHT_X 2
+#define JOY_AXIS_RIGHT_Y 3
 #define STICK_DEAD_ZONE 16000
+#define STICK_MAX 32767.0f
 
 #define SD_ROOT "sdmc:"
 #define CONFIG_DIRECTORY SD_ROOT "/config/Aethra"
@@ -84,29 +91,66 @@ static void handle_event(const SDL_Event *event, PlatformInput *input) {
     }
 }
 
+// Joystick button of each ControllerButton
+static const int JOYSTICK_BUTTONS[CONTROLLER_BUTTON_COUNT] = {
+    [CONTROLLER_BUTTON_A] = JOY_A,
+    [CONTROLLER_BUTTON_B] = JOY_B,
+    [CONTROLLER_BUTTON_X] = JOY_X,
+    [CONTROLLER_BUTTON_Y] = JOY_Y,
+    [CONTROLLER_BUTTON_UP] = JOY_DPAD_UP,
+    [CONTROLLER_BUTTON_DOWN] = JOY_DPAD_DOWN,
+    [CONTROLLER_BUTTON_LEFT] = JOY_DPAD_LEFT,
+    [CONTROLLER_BUTTON_RIGHT] = JOY_DPAD_RIGHT,
+    [CONTROLLER_BUTTON_LEFT_STICK] = JOY_LEFT_STICK,
+    [CONTROLLER_BUTTON_RIGHT_STICK] = JOY_RIGHT_STICK,
+    [CONTROLLER_BUTTON_L] = JOY_L,
+    [CONTROLLER_BUTTON_R] = JOY_R,
+    [CONTROLLER_BUTTON_ZL] = JOY_ZL,
+    [CONTROLLER_BUTTON_ZR] = JOY_ZR,
+    [CONTROLLER_BUTTON_MINUS] = JOY_MINUS,
+    [CONTROLLER_BUTTON_PLUS] = JOY_PLUS,
+};
+
 /**
- * @brief Reads the actions held on the controller (handheld or first player).
+ * @brief Reads the buttons and sticks of the controller (handheld or first player).
+ * @param controller State to fill; left empty when no controller is open.
+ */
+static void read_controller_state(ControllerState *controller) {
+    *controller = (ControllerState){ 0 };
+    if (s_joystick == NULL) return;
+
+    for (int button = 0; button < CONTROLLER_BUTTON_COUNT; button++) {
+        if (SDL_JoystickGetButton(s_joystick, JOYSTICK_BUTTONS[button])) controller->held_buttons |= 1u << button;
+    }
+
+    controller->left_x = SDL_JoystickGetAxis(s_joystick, JOY_AXIS_LEFT_X) / STICK_MAX;
+    controller->left_y = SDL_JoystickGetAxis(s_joystick, JOY_AXIS_LEFT_Y) / STICK_MAX;
+    controller->right_x = SDL_JoystickGetAxis(s_joystick, JOY_AXIS_RIGHT_X) / STICK_MAX;
+    controller->right_y = SDL_JoystickGetAxis(s_joystick, JOY_AXIS_RIGHT_Y) / STICK_MAX;
+}
+
+/**
+ * @brief Turns the state of the controller into actions; the left stick moves like the directional buttons.
+ * @param controller State of the controller.
  * @return Bit mask of the held actions.
  */
-static uint32_t read_joystick_actions(void) {
-    if (s_joystick == NULL) return 0;
-
+static uint32_t get_controller_actions(const ControllerState *controller) {
+    const float dead_zone = STICK_DEAD_ZONE / STICK_MAX;
+    uint32_t buttons = controller->held_buttons;
     uint32_t held = 0;
-    Sint16 stick_x = SDL_JoystickGetAxis(s_joystick, JOY_AXIS_LEFT_X);
-    Sint16 stick_y = SDL_JoystickGetAxis(s_joystick, JOY_AXIS_LEFT_Y);
 
-    if (SDL_JoystickGetButton(s_joystick, JOY_DPAD_UP) || stick_y < -STICK_DEAD_ZONE) held |= 1u << ACTION_UP;
-    if (SDL_JoystickGetButton(s_joystick, JOY_DPAD_DOWN) || stick_y > STICK_DEAD_ZONE) held |= 1u << ACTION_DOWN;
-    if (SDL_JoystickGetButton(s_joystick, JOY_DPAD_LEFT) || stick_x < -STICK_DEAD_ZONE) held |= 1u << ACTION_LEFT;
-    if (SDL_JoystickGetButton(s_joystick, JOY_DPAD_RIGHT) || stick_x > STICK_DEAD_ZONE) held |= 1u << ACTION_RIGHT;
-    if (SDL_JoystickGetButton(s_joystick, JOY_A)) held |= 1u << ACTION_CONFIRM;
-    if (SDL_JoystickGetButton(s_joystick, JOY_B)) held |= 1u << ACTION_BACK;
-    if (SDL_JoystickGetButton(s_joystick, JOY_X)) held |= 1u << ACTION_MENU;
-    if (SDL_JoystickGetButton(s_joystick, JOY_Y)) held |= 1u << ACTION_QUICK;
-    if (SDL_JoystickGetButton(s_joystick, JOY_L)) held |= 1u << ACTION_PREVIOUS_TAB;
-    if (SDL_JoystickGetButton(s_joystick, JOY_R)) held |= 1u << ACTION_NEXT_TAB;
-    if (SDL_JoystickGetButton(s_joystick, JOY_MINUS)) held |= 1u << ACTION_SCREEN_OFF;
-    if (SDL_JoystickGetButton(s_joystick, JOY_PLUS)) held |= 1u << ACTION_QUIT;
+    if ((buttons & (1u << CONTROLLER_BUTTON_UP)) || controller->left_y < -dead_zone) held |= 1u << ACTION_UP;
+    if ((buttons & (1u << CONTROLLER_BUTTON_DOWN)) || controller->left_y > dead_zone) held |= 1u << ACTION_DOWN;
+    if ((buttons & (1u << CONTROLLER_BUTTON_LEFT)) || controller->left_x < -dead_zone) held |= 1u << ACTION_LEFT;
+    if ((buttons & (1u << CONTROLLER_BUTTON_RIGHT)) || controller->left_x > dead_zone) held |= 1u << ACTION_RIGHT;
+    if (buttons & (1u << CONTROLLER_BUTTON_A)) held |= 1u << ACTION_CONFIRM;
+    if (buttons & (1u << CONTROLLER_BUTTON_B)) held |= 1u << ACTION_BACK;
+    if (buttons & (1u << CONTROLLER_BUTTON_X)) held |= 1u << ACTION_MENU;
+    if (buttons & (1u << CONTROLLER_BUTTON_Y)) held |= 1u << ACTION_QUICK;
+    if (buttons & (1u << CONTROLLER_BUTTON_L)) held |= 1u << ACTION_PREVIOUS_TAB;
+    if (buttons & (1u << CONTROLLER_BUTTON_R)) held |= 1u << ACTION_NEXT_TAB;
+    if (buttons & (1u << CONTROLLER_BUTTON_MINUS)) held |= 1u << ACTION_SCREEN_OFF;
+    if (buttons & (1u << CONTROLLER_BUTTON_PLUS)) held |= 1u << ACTION_QUIT;
 
     return held;
 }
@@ -260,7 +304,8 @@ void platform_poll_input(PlatformInput *input) {
         handle_event(&event, input);
     }
 
-    input->held_actions = read_joystick_actions();
+    read_controller_state(&input->controller);
+    input->held_actions = get_controller_actions(&input->controller);
 }
 
 void platform_present(PlatformContext *context) {

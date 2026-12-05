@@ -19,12 +19,11 @@ typedef enum {
     SETTINGS_ROW_SOUND_EFFECTS,
     SETTINGS_ROW_STARTUP_TAB,
     SETTINGS_ROW_SCREEN_OFF,
-    SETTINGS_ROW_RESET,
     SETTINGS_ROW_COUNT
 } SettingsRow;
 
 /** Number of rows with a label in the two panels on the left. */
-#define SETTINGS_LABELED_ROW_COUNT SETTINGS_ROW_RESET
+#define SETTINGS_LABELED_ROW_COUNT SETTINGS_ROW_COUNT
 
 /** Lines of the "About" panel. */
 #define SETTINGS_ABOUT_LINE_COUNT 4
@@ -61,7 +60,6 @@ typedef struct {
     TextTexture about_author;
     TextTexture about_labels[SETTINGS_ABOUT_LINE_COUNT];
     TextTexture about_values[SETTINGS_ABOUT_LINE_COUNT];
-    TextTexture reset_label;
 } SettingsTab;
 
 /**

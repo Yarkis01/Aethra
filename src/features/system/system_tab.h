@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "app/tab_context.h"
+#include "platform/platform.h"
 #include "platform/system_info.h"
 #include "ui/components/dialog.h"
 #include "ui/components/footer.h"
@@ -21,9 +22,6 @@
 
 /** Storages shown: microSD and console memory. */
 #define SYSTEM_STORAGE_COUNT 2
-
-/** Buttons that light up on the console drawing: A, B, X, Y and the four directions. */
-#define SYSTEM_DRAWN_BUTTON_COUNT 8
 
 /**
  * @brief Text of a label and its value.
@@ -61,8 +59,10 @@ typedef struct {
     PerformanceInfo performance;
     float info_timer;
     float performance_timer;
-    /** Time each button of the drawing stays lit, in seconds. */
-    float button_timers[SYSTEM_DRAWN_BUTTON_COUNT];
+    /** State of the controller, shown on the console drawing. */
+    ControllerState controller;
+    /** Width kept on the right of the gauges for their percentage, measured on "100 %". */
+    float percent_column_width;
     Dialog power_dialog;
     bool is_hekate_available;
 
@@ -104,6 +104,13 @@ void system_tab_destroy(SystemTab *tab);
  * @param context Shared resources and settings.
  */
 void system_tab_refresh_texts(SystemTab *tab, TabContext *context);
+
+/**
+ * @brief Gives the state of the controller to show on the console drawing.
+ * @param tab Tab.
+ * @param controller State of the controller during this frame.
+ */
+void system_tab_set_controller(SystemTab *tab, const ControllerState *controller);
 
 /**
  * @brief Reads the performance every second and the rest of the information from time to time.

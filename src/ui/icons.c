@@ -53,9 +53,13 @@ static const IconSource SOURCES[ICON_COUNT] = {
     [ICON_CHEVRON_DOWN] = { 24, 24, 2.0f, "<path d='m6 9 6 6 6-6'/>" },
     [ICON_CHEVRON_LEFT] = { 24, 24, 2.0f, "<path d='m15 5-7 7 7 7'/>" },
     [ICON_CHEVRON_RIGHT] = { 24, 24, 2.0f, "<path d='m9 5 7 7-7 7'/>" },
-    [ICON_RESET] = { 24, 24, 2.0f, "<path d='M4 12a8 8 0 1 0 2.3-5.7'/><path d='M4 4v5h5'/>" },
     [ICON_POWER_OFF] = { 24, 24, 2.0f, "<path d='M12 3v9'/><path d='M6.3 6.8a8 8 0 1 0 11.4 0'/>" },
     [ICON_RESTART] = { 24, 24, 2.0f, "<path d='M20 12a8 8 0 1 1-2.3-5.7'/><path d='M20 4v5h-5'/>" },
+    [ICON_PLAY] = { 24, 24, 2.0f, "<path d='M8 5.5v13l10.5-6.5z' stroke-linejoin='round'/>" },
+    [ICON_STAR] = {
+        24, 24, 2.0f,
+        "<path d='M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z' stroke-linejoin='round'/>",
+    },
     [ICON_REBOOT_HEKATE] = {
         24, 24, 2.0f,
         "<rect x='3' y='4' width='18' height='14' rx='2'/><path d='M8 21h8M9 9l3 3-3 3M13 15h3'/>",

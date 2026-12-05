@@ -41,10 +41,6 @@
 #define ABOUT_LINES_GAP 20
 #define ABOUT_LINE_FONT_SIZE 16
 #define ABOUT_LINE_PADDING 9
-#define RESET_HEIGHT 52
-#define RESET_ICON_SIZE 20
-#define RESET_ICON_GAP 10
-#define RESET_FOCUS_GAP 3
 
 #define DIALOG_WIDTH 520
 #define TEXT_LENGTH 64
@@ -141,20 +137,6 @@ static SDL_FRect get_field_rect(SettingsRow row) {
 }
 
 /**
- * @brief Gets the rectangle of the reset button, at the bottom of the "About" panel.
- * @return The rectangle.
- */
-static SDL_FRect get_reset_rect(void) {
-    SDL_FRect panel = get_about_panel();
-    return (SDL_FRect){
-        panel.x + PANEL_PADDING_X,
-        panel.y + panel.h - ABOUT_PADDING_Y - RESET_HEIGHT,
-        panel.w - PANEL_PADDING_X * 2,
-        RESET_HEIGHT,
-    };
-}
-
-/**
  * @brief Finds the offered delay closest to a delay, so that a value typed in the file still steps correctly.
  * @param delay Delay in seconds.
  * @return Index in SCREEN_OFF_DELAYS.
@@ -238,18 +220,15 @@ static void render_about(SettingsTab *tab, Skin *skin) {
         text_texture_set(&tab->about_labels[index], renderer, label_font, labels[index], 0);
         text_texture_set(&tab->about_values[index], renderer, value_font, values[index], 0);
     }
-
-    text_texture_set(&tab->reset_label, renderer, skin_get_font(skin, ABOUT_LINE_FONT_SIZE, true), i18n_get(STR_SETTINGS_RESET), 0);
 }
 
 /**
- * @brief Changes the value of a row with left and right, or cycles it with A.
+ * @brief Changes the value of a row with left, right or A, wrapping around at the ends.
  * @param context Shared resources and settings.
  * @param row Row to change.
  * @param step 1 for the next value, -1 for the previous one.
- * @param is_looping true to wrap around at the ends, like A does.
  */
-static void step_value(TabContext *context, SettingsRow row, int step, bool is_looping) {
+static void step_value(TabContext *context, SettingsRow row, int step) {
     Settings *settings = context->settings;
     int count = 0;
     int current = 0;
@@ -271,9 +250,7 @@ static void step_value(TabContext *context, SettingsRow row, int step, bool is_l
         return;
     }
 
-    int next = current + step;
-    if (is_looping) next = (next + count) % count;
-    if (next < 0 || next >= count) return;
+    int next = (current + step + count) % count;
 
     if (row == SETTINGS_ROW_THEME) settings->theme = (ThemeMode)next;
     else if (row == SETTINGS_ROW_STARTUP_TAB) settings->startup_tab = (AppTab)next;
@@ -367,11 +344,8 @@ static void activate_row(SettingsTab *tab, TabContext *context, SettingsRow row)
     case SETTINGS_ROW_SOUND_EFFECTS:
         settings->is_sound_effects_enabled = !settings->is_sound_effects_enabled;
         break;
-    case SETTINGS_ROW_RESET:
-        open_reset_dialog(tab, context);
-        break;
     default:
-        step_value(context, row, 1, true);
+        step_value(context, row, 1);
         break;
     }
 }
@@ -455,7 +429,7 @@ static void draw_row(const SettingsTab *tab, TabContext *context, SettingsRow ro
 }
 
 /**
- * @brief Draws the "About" panel and its reset button.
+ * @brief Draws the "About" panel.
  * @param tab Tab.
  * @param context Shared resources and settings.
  */
@@ -492,21 +466,6 @@ static void draw_about(const SettingsTab *tab, TabContext *context) {
         draw_text(skin->renderer, value, right - value->width, line_y + ABOUT_LINE_PADDING, theme->colors.text_primary);
         line_y += line_height;
     }
-
-    SDL_FRect reset = get_reset_rect();
-    if (tab->focused_row == SETTINGS_ROW_RESET) {
-        draw_rounded_rect(skin, reset, THEME_RADIUS_INNER, theme->colors.surface_raised);
-        draw_focus_ring(skin, reset, THEME_RADIUS_INNER, RESET_FOCUS_GAP, theme->colors.accent);
-    } else {
-        const NineSlice *border = skin_get_outline(skin, THEME_RADIUS_INNER, 1);
-        if (border != NULL) nine_slice_draw(border, skin->renderer, reset, theme->colors.line);
-    }
-
-    float content_width = RESET_ICON_SIZE + RESET_ICON_GAP + tab->reset_label.width;
-    float content_x = reset.x + (reset.w - content_width) / 2.0f;
-    float center_y = reset.y + reset.h / 2.0f;
-    draw_icon(skin, ICON_RESET, RESET_ICON_SIZE, content_x, center_y - RESET_ICON_SIZE / 2.0f, theme->colors.danger);
-    draw_text(skin->renderer, &tab->reset_label, content_x + RESET_ICON_SIZE + RESET_ICON_GAP, center_y - tab->reset_label.height / 2.0f, theme->colors.danger);
 }
 
 void settings_tab_init(SettingsTab *tab, TabContext *context) {
@@ -539,8 +498,6 @@ void settings_tab_destroy(SettingsTab *tab) {
         text_texture_destroy(&tab->about_labels[index]);
         text_texture_destroy(&tab->about_values[index]);
     }
-
-    text_texture_destroy(&tab->reset_label);
 }
 
 void settings_tab_refresh_texts(SettingsTab *tab, TabContext *context) {
@@ -578,9 +535,10 @@ TabRequest settings_tab_handle_actions(SettingsTab *tab, TabContext *context, ui
 
     if ((actions & (1u << ACTION_UP)) && tab->focused_row > 0) tab->focused_row--;
     if ((actions & (1u << ACTION_DOWN)) && tab->focused_row < SETTINGS_ROW_COUNT - 1) tab->focused_row++;
-    if (actions & (1u << ACTION_LEFT)) step_value(context, tab->focused_row, -1, false);
-    if (actions & (1u << ACTION_RIGHT)) step_value(context, tab->focused_row, 1, false);
+    if (actions & (1u << ACTION_LEFT)) step_value(context, tab->focused_row, -1);
+    if (actions & (1u << ACTION_RIGHT)) step_value(context, tab->focused_row, 1);
     if (actions & (1u << ACTION_CONFIRM)) activate_row(tab, context, tab->focused_row);
+    if (actions & (1u << ACTION_QUICK)) open_reset_dialog(tab, context);
 
     render_values(tab, context);
     return TAB_REQUEST_NONE;
@@ -594,13 +552,6 @@ TabRequest settings_tab_handle_tap(SettingsTab *tab, TabContext *context, float 
     }
 
     SDL_FPoint point = { x, y };
-    SDL_FRect reset = get_reset_rect();
-    if (SDL_PointInFRect(&point, &reset)) {
-        tab->focused_row = SETTINGS_ROW_RESET;
-        activate_row(tab, context, SETTINGS_ROW_RESET);
-        return TAB_REQUEST_NONE;
-    }
-
     for (int row = 0; row < SETTINGS_LABELED_ROW_COUNT; row++) {
         SDL_FRect rect = get_row_rect((SettingsRow)row);
         if (!SDL_PointInFRect(&point, &rect)) continue;
@@ -624,7 +575,7 @@ bool settings_tab_is_modal(const SettingsTab *tab) {
 
 FooterLabels settings_tab_get_footer_labels(const SettingsTab *tab) {
     (void)tab;
-    return (FooterLabels){ STR_HINT_CHANGE, FOOTER_NO_LABEL, FOOTER_NO_LABEL, FOOTER_NO_LABEL };
+    return (FooterLabels){ STR_HINT_CHANGE, FOOTER_NO_LABEL, FOOTER_NO_LABEL, STR_HINT_RESET };
 }
 
 void settings_tab_draw(const SettingsTab *tab, TabContext *context) {

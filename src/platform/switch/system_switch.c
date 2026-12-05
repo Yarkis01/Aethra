@@ -60,11 +60,7 @@ static ConsoleModel get_model(u64 hardware_type) {
     }
 }
 
-/**
- * @brief Tells whether the console has the Mariko chip, which cannot start a payload by itself.
- * @return true on Mariko consoles (and when the type cannot be read).
- */
-static bool is_mariko(void) {
+bool platform_is_mariko(void) {
     u64 hardware_type = HARDWARE_ICOSA;
     if (R_FAILED(splInitialize())) return true;
 
@@ -343,7 +339,7 @@ void platform_read_performance(PerformanceInfo *info) {
 
 bool platform_is_hekate_available(void) {
     // A Mariko console starts Hekate through its modchip on any reboot
-    if (is_mariko()) return true;
+    if (platform_is_mariko()) return true;
 
     FILE *file = fopen(HEKATE_PAYLOAD_PATH, "rb");
     if (file == NULL) return false;
@@ -403,7 +399,7 @@ bool platform_launch_homebrew(const char *path) {
 
 bool platform_reboot_to_hekate(void) {
     // Mariko consoles cannot start a payload: their modchip brings Hekate up on a plain reboot
-    if (!is_mariko() && !set_reboot_payload()) return false;
+    if (!platform_is_mariko() && !set_reboot_payload()) return false;
 
     if (R_FAILED(bpcInitialize())) return false;
 

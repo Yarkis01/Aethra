@@ -20,10 +20,11 @@ typedef enum {
     ICON_CHEVRON_DOWN,
     ICON_CHEVRON_LEFT,
     ICON_CHEVRON_RIGHT,
-    ICON_RESET,
     ICON_POWER_OFF,
     ICON_RESTART,
     ICON_REBOOT_HEKATE,
+    ICON_PLAY,
+    ICON_STAR,
     /** Shape of a microSD card, filled; drawn twice to show how full it is. */
     ICON_SD_CARD,
     /** Body of a memory chip, filled. */

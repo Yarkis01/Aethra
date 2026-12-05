@@ -126,7 +126,7 @@ static bool is_active_tab_modal(const App *app) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_is_modal(&app->settings_tab);
     case APP_TAB_SYSTEM: return system_tab_is_modal(&app->system_tab);
-    default: return false;
+    default: return homebrew_tab_is_modal(&app->homebrew_tab);
     }
 }
 
@@ -372,6 +372,7 @@ static bool has_user_input(uint32_t actions, const PlatformInput *input) {
 static void app_handle_input(App *app, float delta_time) {
     PlatformInput input;
     platform_poll_input(&input);
+    system_tab_set_controller(&app->system_tab, &input.controller);
     if (input.is_quit_requested) {
         app->is_running = false;
         return;
@@ -442,6 +443,7 @@ static void app_draw(App *app) {
         // Dialogs cover the whole screen, footer included
         if (tab == APP_TAB_SETTINGS) settings_tab_draw_dialog(&app->settings_tab, &app->tab_context);
         if (tab == APP_TAB_SYSTEM) system_tab_draw_dialog(&app->system_tab, &app->tab_context);
+        if (tab == APP_TAB_HOMEBREW) homebrew_tab_draw_dialog(&app->homebrew_tab, &app->tab_context);
     }
 
     platform_present(&app->platform);

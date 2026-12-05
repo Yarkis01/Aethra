@@ -189,11 +189,57 @@ static bool write_settings(FILE *file, const Settings *settings) {
         settings->screen_off_delay
     );
 
-    if (written <= 0) return false;
+    return written > 0;
+}
 
-    if (fprintf(file, "\n[" SECTION_HOMEBREW "]\n") <= 0) return false;
+/**
+ * @brief Writes the favorite homebrews in INI format, one "favorite = path" line each.
+ * @param file Open file to write to.
+ * @param settings Settings holding the favorites.
+ * @return true if every write succeeded, false otherwise.
+ */
+static bool write_favorites(FILE *file, const Settings *settings) {
+    if (fprintf(file, "; Aethra favorite homebrews\n[" SECTION_HOMEBREW "]\n") <= 0) return false;
     for (int index = 0; index < settings->favorite_count; index++) {
         if (fprintf(file, KEY_FAVORITE " = %s\n", settings->favorites[index]) <= 0) return false;
+    }
+
+    return true;
+}
+
+/**
+ * @brief Writes a file of the config folder next to the old one, then swaps it in, so that a crash never leaves it half written.
+ * @param file_name Name of the file in the config folder.
+ * @param write Function writing the content.
+ * @param settings Settings given to the function.
+ * @return true on success, false otherwise.
+ */
+static bool save_file(const char *file_name, bool (*write)(FILE *, const Settings *), const Settings *settings) {
+    char path[SETTINGS_PATH_LENGTH];
+    char temporary_path[SETTINGS_PATH_LENGTH + 4];
+    build_config_path(path, file_name);
+    snprintf(temporary_path, sizeof(temporary_path), "%s.tmp", path);
+
+    FILE *file = fopen(temporary_path, "w");
+    if (file == NULL) {
+        SDL_Log("Cannot write %s", temporary_path);
+        return false;
+    }
+
+    bool is_written = write(file, settings);
+    // fclose flushes the buffer, so its result matters as much as the writes
+    is_written = fclose(file) == 0 && is_written;
+    if (!is_written) {
+        remove(temporary_path);
+        SDL_Log("Cannot write %s", temporary_path);
+        return false;
+    }
+
+    // rename does not replace an existing file on Windows nor on the Switch
+    remove(path);
+    if (rename(temporary_path, path) != 0) {
+        SDL_Log("Cannot replace %s", path);
+        return false;
     }
 
     return true;
@@ -253,8 +299,12 @@ bool settings_toggle_favorite(Settings *settings, const char *path) {
 bool settings_load(Settings *settings) {
     char path[SETTINGS_PATH_LENGTH];
     build_config_path(path, SETTINGS_FILE_NAME);
+    bool is_read = ini_parse_file(path, handle_entry, settings);
 
-    return ini_parse_file(path, handle_entry, settings);
+    // The first version kept the favorites in the settings file: they are still read from there, then saved apart
+    build_config_path(path, SETTINGS_FAVORITES_FILE_NAME);
+    ini_parse_file(path, handle_entry, settings);
+    return is_read;
 }
 
 bool settings_save(const Settings *settings) {
@@ -263,32 +313,6 @@ bool settings_save(const Settings *settings) {
         return false;
     }
 
-    char path[SETTINGS_PATH_LENGTH];
-    char temporary_path[SETTINGS_PATH_LENGTH];
-    build_config_path(path, SETTINGS_FILE_NAME);
-    build_config_path(temporary_path, SETTINGS_FILE_NAME ".tmp");
-
-    FILE *file = fopen(temporary_path, "w");
-    if (file == NULL) {
-        SDL_Log("Cannot write %s", temporary_path);
-        return false;
-    }
-
-    bool is_written = write_settings(file, settings);
-    // fclose flushes the buffer, so its result matters as much as the writes
-    is_written = fclose(file) == 0 && is_written;
-    if (!is_written) {
-        remove(temporary_path);
-        SDL_Log("Cannot write %s", temporary_path);
-        return false;
-    }
-
-    // rename does not replace an existing file on Windows nor on the Switch
-    remove(path);
-    if (rename(temporary_path, path) != 0) {
-        SDL_Log("Cannot replace %s", path);
-        return false;
-    }
-
-    return true;
+    bool is_saved = save_file(SETTINGS_FILE_NAME, write_settings, settings);
+    return save_file(SETTINGS_FAVORITES_FILE_NAME, write_favorites, settings) && is_saved;
 }

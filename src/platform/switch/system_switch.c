@@ -17,9 +17,51 @@
 #define HEKATE_VERSION_MAGIC "ICTC"
 #define HEKATE_VERSION_SEARCH_SIZE 0x400
 
+// Boot configuration that Hekate reads from its own payload when it starts, followed by its version marker
+#define HEKATE_BOOT_CONFIG_OFFSET 0x94
+#define HEKATE_BOOT_CONFIG_SIZE 0x84
+#define HEKATE_MAGIC_OFFSET (HEKATE_BOOT_CONFIG_OFFSET + HEKATE_BOOT_CONFIG_SIZE)
+
+// Bytes of the boot configuration, and the values that open the microSD as a USB drive
+#define HEKATE_BOOT_FLAGS 0
+#define HEKATE_AUTOBOOT_INDEX 1
+#define HEKATE_AUTOBOOT_LIST 2
+#define HEKATE_EXTRA_FLAGS 3
+#define HEKATE_UMS_TARGET 4
+/** Uses the autoboot entry given here instead of the one of hekate_ipl.ini; entry 0 starts none. */
+#define HEKATE_FORCE_AUTOBOOT 0x01
+#define HEKATE_EXTRA_UMS 0x20
+#define HEKATE_UMS_SD_CARD 0
+
+// Mariko: Hekate reads a reboot reason from two alarm registers of the RTC, marked by a magic value
+#define RTC_UPDATE_REGISTER 0x04
+#define RTC_WRITE_UPDATE 0x01
+#define RTC_READ_UPDATE 0x10
+#define RTC_ALARM_FIRST_REGISTER 0x0E
+#define RTC_ALARM_LAST_REGISTER 0x1B
+#define RTC_ALARM_ENABLE 0x80
+#define RTC_ALARM1_WEEKDAY_REGISTER 0x11
+#define RTC_ALARM1_YEAR_REGISTER 0x13
+#define RTC_ALARM2_WEEKDAY_REGISTER 0x18
+#define RTC_ALARM2_YEAR_REGISTER 0x1A
+#define RTC_REBOOT_REASON_MAGIC 0x77
+/** Time the RTC takes to copy its registers, in nanoseconds. */
+#define RTC_UPDATE_DELAY 16000000ULL
+
+// Reboot reasons of Hekate: bits 0 to 3 give the reason, bits 4 to 7 the entry, bit 8 its list, bits 9 to 11 the USB drive
+#define REBOOT_REASON_NONE 0
+#define REBOOT_REASON_ENTRY 1
+#define REBOOT_REASON_UMS 3
+#define REBOOT_REASON_INDEX_SHIFT 4
+#define REBOOT_REASON_LIST_SHIFT 8
+#define REBOOT_REASON_MAX_INDEX 15
+
 // Configuration items that Atmosphère adds to the spl service
 #define AMS_CONFIG_API_VERSION ((SplConfigItem)65000)
 #define AMS_CONFIG_EMUMMC_TYPE ((SplConfigItem)65007)
+
+/** Size of each part of a concatenation file, the one the file system of the Switch gives them. */
+#define CONCATENATION_PART_SIZE 0xFFFF0000ull
 
 /** Program of the system menu, whose romfs holds the sound effects of the console. */
 #define QLAUNCH_PROGRAM_ID 0x0100000000001000ULL
@@ -316,6 +358,66 @@ void platform_read_system_info(SystemInfo *info) {
     read_network(info);
 }
 
+uint64_t platform_get_file_part_size(void) {
+    return CONCATENATION_PART_SIZE;
+}
+
+bool platform_set_concatenation_file(const char *path) {
+    Result result = fsdevSetConcatenationFileAttribute(path);
+    if (R_FAILED(result)) LOG_ERROR("fsdevSetConcatenationFileAttribute failed: 0x%x", result);
+    return R_SUCCEEDED(result);
+}
+
+/**
+ * @brief Reads the size and free space of a storage where games are installed.
+ * @param storage Storage.
+ * @param total Receives the size, in bytes.
+ * @param free_space Receives the free space, in bytes.
+ * @return false when they cannot be read.
+ */
+static bool read_storage_space(NcmStorageId storage, uint64_t *total, uint64_t *free_space) {
+    *total = 0;
+    *free_space = 0;
+    if (R_FAILED(nsInitialize())) return false;
+
+    s64 total_size = 0;
+    s64 free_size = 0;
+    bool is_read = R_SUCCEEDED(nsGetTotalSpaceSize(storage, &total_size)) && R_SUCCEEDED(nsGetFreeSpaceSize(storage, &free_size));
+    nsExit();
+
+    if (is_read) {
+        *total = (uint64_t)total_size;
+        *free_space = (uint64_t)free_size;
+    }
+
+    return is_read;
+}
+
+bool platform_read_sd_space(uint64_t *total, uint64_t *free_space) {
+    return read_storage_space(NcmStorageId_SdCard, total, free_space);
+}
+
+bool platform_read_console_space(uint64_t *total, uint64_t *free_space) {
+    return read_storage_space(NcmStorageId_BuiltInUser, total, free_space);
+}
+
+bool platform_open_wifi_settings(void) {
+    // The library applet of the system that searches the networks and connects to one
+    LibAppletArgs args;
+    libappletArgsCreate(&args, 0);
+    Result result = libappletLaunch(AppletId_LibraryAppletNetConnect, &args, NULL, 0, NULL, 0, NULL);
+    if (R_FAILED(result)) LOG_ERROR("Network: cannot open the Wi-Fi settings (0x%X)", result);
+    return R_SUCCEEDED(result);
+}
+
+void platform_read_network(SystemInfo *info) {
+    info->is_internet_connected = false;
+    info->wifi_bars = 0;
+    info->network_name[0] = '\0';
+    info->ip_address[0] = '\0';
+    read_network(info);
+}
+
 void platform_read_performance(PerformanceInfo *info) {
     read_cpu_loads(info);
     read_memory(info);
@@ -371,18 +473,24 @@ bool platform_reboot(void) {
 }
 
 /**
- * @brief Gives the Hekate payload to Atmosphère, which starts it on the next reboot.
- * @return true if Atmosphère accepted the payload.
+ * @brief Reads the Hekate payload from the microSD.
+ * @return true if the payload was read.
  */
-static bool set_reboot_payload(void) {
+static bool load_hekate_payload(void) {
     FILE *file = fopen(HEKATE_PAYLOAD_PATH, "rb");
     if (file == NULL) return false;
 
     memset(s_payload, 0, sizeof(s_payload));
     size_t length = fread(s_payload, 1, sizeof(s_payload), file);
     fclose(file);
-    if (length == 0) return false;
+    return length > 0;
+}
 
+/**
+ * @brief Gives the loaded payload to Atmosphère, which starts it on the next reboot.
+ * @return true if Atmosphère accepted the payload.
+ */
+static bool send_reboot_payload(void) {
     Service service;
     if (R_FAILED(smGetService(&service, "bpc:ams"))) return false;
 
@@ -422,15 +530,214 @@ bool platform_launch_homebrew(const char *path) {
     return envHasNextLoad() && R_SUCCEEDED(envSetNextLoad(path, arguments));
 }
 
-bool platform_reboot_to_hekate(void) {
-    // Mariko consoles cannot start a payload: their modchip brings Hekate up on a plain reboot
-    if (!platform_is_mariko() && !set_reboot_payload()) return false;
-
+/**
+ * @brief Restarts the console at once, which then starts the payload given to Atmosphère (Erista).
+ * @return false if the request failed.
+ */
+static bool reboot_system(void) {
     if (R_FAILED(bpcInitialize())) return false;
 
     Result result = bpcRebootSystem();
     bpcExit();
     return R_SUCCEEDED(result);
+}
+
+bool platform_reboot_to_hekate(void) {
+    // Mariko consoles cannot start a payload: their modchip brings Hekate up on a plain reboot
+    if (platform_is_mariko()) return platform_reboot();
+    if (!load_hekate_payload() || !send_reboot_payload()) return false;
+
+    return reboot_system();
+}
+
+/**
+ * @brief Writes a boot configuration into the loaded payload, read by Hekate when it starts.
+ * @param index Boot entry to start, 0 for none.
+ * @param is_in_ini_folder true when the entry is numbered in the list of the ini folder.
+ * @param extra_flags HEKATE_EXTRA_UMS to open the microSD as a USB drive, 0 otherwise.
+ * @return false when the payload is not Hekate.
+ */
+static bool set_payload_boot_config(int index, bool is_in_ini_folder, u8 extra_flags) {
+    if (memcmp(s_payload + HEKATE_MAGIC_OFFSET, HEKATE_VERSION_MAGIC, strlen(HEKATE_VERSION_MAGIC)) != 0) {
+        LOG_ERROR("The payload %s is not Hekate", HEKATE_PAYLOAD_PATH);
+        return false;
+    }
+
+    u8 *config = s_payload + HEKATE_BOOT_CONFIG_OFFSET;
+    memset(config, 0, HEKATE_BOOT_CONFIG_SIZE);
+    config[HEKATE_BOOT_FLAGS] = HEKATE_FORCE_AUTOBOOT;
+    config[HEKATE_AUTOBOOT_INDEX] = (u8)index;
+    config[HEKATE_AUTOBOOT_LIST] = is_in_ini_folder ? 1 : 0;
+    config[HEKATE_EXTRA_FLAGS] = extra_flags;
+    config[HEKATE_UMS_TARGET] = HEKATE_UMS_SD_CARD;
+    return true;
+}
+
+/**
+ * @brief Restarts an Erista into Hekate with a boot configuration.
+ * @param index Boot entry to start, 0 for none.
+ * @param is_in_ini_folder true when the entry is numbered in the list of the ini folder.
+ * @param extra_flags HEKATE_EXTRA_UMS to open the microSD as a USB drive, 0 otherwise.
+ * @return false if the request failed.
+ */
+static bool reboot_erista_with_config(int index, bool is_in_ini_folder, u8 extra_flags) {
+    if (!load_hekate_payload() || !set_payload_boot_config(index, is_in_ini_folder, extra_flags) || !send_reboot_payload())
+        return false;
+
+    return reboot_system();
+}
+
+/**
+ * @brief Writes a register of the RTC.
+ * @param session Session opened on the RTC.
+ * @param address Address of the register.
+ * @param value Value to write.
+ * @return true on success.
+ */
+static bool write_rtc_register(I2cSession *session, u8 address, u8 value) {
+    u8 command[2] = { address, value };
+    return R_SUCCEEDED(i2csessionSendAuto(session, command, sizeof(command), I2cTransactionOption_All));
+}
+
+/**
+ * @brief Reads a register of the RTC.
+ * @param session Session opened on the RTC.
+ * @param address Address of the register.
+ * @param value Receives the value.
+ * @return true on success.
+ */
+static bool read_rtc_register(I2cSession *session, u8 address, u8 *value) {
+    if (R_FAILED(i2csessionSendAuto(session, &address, sizeof(address), I2cTransactionOption_All))) return false;
+
+    return R_SUCCEEDED(i2csessionReceiveAuto(session, value, sizeof(*value), I2cTransactionOption_All));
+}
+
+/**
+ * @brief Asks the RTC to copy its registers, so that they can be read or are kept.
+ * @param session Session opened on the RTC.
+ * @param update RTC_READ_UPDATE or RTC_WRITE_UPDATE.
+ * @return true on success.
+ */
+static bool update_rtc(I2cSession *session, u8 update) {
+    bool is_done = write_rtc_register(session, RTC_UPDATE_REGISTER, update);
+    svcSleepThread(RTC_UPDATE_DELAY);
+    return is_done;
+}
+
+/**
+ * @brief Turns the alarms of the RTC off: their registers hold the reboot reason, which must not wake the console.
+ * @param session Session opened on the RTC.
+ * @return true on success.
+ */
+static bool stop_rtc_alarms(I2cSession *session) {
+    if (!update_rtc(session, RTC_READ_UPDATE)) return false;
+
+    for (u8 address = RTC_ALARM_FIRST_REGISTER; address <= RTC_ALARM_LAST_REGISTER; address++) {
+        u8 value = 0;
+        if (!read_rtc_register(session, address, &value)) return false;
+        if (!write_rtc_register(session, address, value & ~RTC_ALARM_ENABLE)) return false;
+    }
+
+    return update_rtc(session, RTC_WRITE_UPDATE);
+}
+
+/**
+ * @brief Writes the reboot reason that Hekate reads on a Mariko, then reads it back.
+ * @param session Session opened on the RTC.
+ * @param reason Reboot reason, 12 bits split into two registers of 6 bits.
+ * @return true once the reason is kept by the RTC.
+ */
+static bool write_reboot_reason(I2cSession *session, u16 reason) {
+    u8 low = reason & 0x3F;
+    u8 high = (reason >> 6) & 0x3F;
+    bool is_written = stop_rtc_alarms(session)
+        && write_rtc_register(session, RTC_ALARM1_YEAR_REGISTER, low)
+        && write_rtc_register(session, RTC_ALARM2_YEAR_REGISTER, high)
+        && write_rtc_register(session, RTC_ALARM1_WEEKDAY_REGISTER, RTC_REBOOT_REASON_MAGIC)
+        && write_rtc_register(session, RTC_ALARM2_WEEKDAY_REGISTER, RTC_REBOOT_REASON_MAGIC)
+        && update_rtc(session, RTC_WRITE_UPDATE);
+    if (!is_written) return false;
+
+    u8 values[4] = { 0 };
+    bool is_read = update_rtc(session, RTC_READ_UPDATE)
+        && read_rtc_register(session, RTC_ALARM1_YEAR_REGISTER, &values[0])
+        && read_rtc_register(session, RTC_ALARM2_YEAR_REGISTER, &values[1])
+        && read_rtc_register(session, RTC_ALARM1_WEEKDAY_REGISTER, &values[2])
+        && read_rtc_register(session, RTC_ALARM2_WEEKDAY_REGISTER, &values[3]);
+    return is_read
+        && values[0] == low
+        && values[1] == high
+        && values[2] == RTC_REBOOT_REASON_MAGIC
+        && values[3] == RTC_REBOOT_REASON_MAGIC;
+}
+
+/**
+ * @brief Removes the reboot reason, so that a later reboot opens Hekate as usual.
+ * @param session Session opened on the RTC.
+ */
+static void clear_reboot_reason(I2cSession *session) {
+    write_rtc_register(session, RTC_ALARM1_WEEKDAY_REGISTER, 0);
+    write_rtc_register(session, RTC_ALARM2_WEEKDAY_REGISTER, 0);
+    update_rtc(session, RTC_WRITE_UPDATE);
+}
+
+/**
+ * @brief Writes or removes the reboot reason that Hekate reads on a Mariko.
+ * @param reason Reboot reason to write, REBOOT_REASON_NONE to remove any reason.
+ * @return true once the RTC holds what was asked.
+ */
+static bool set_mariko_reboot_reason(u16 reason) {
+    if (R_FAILED(i2cInitialize())) return false;
+
+    I2cSession session;
+    if (R_FAILED(i2cOpenSession(&session, I2cDevice_Max77620Rtc))) {
+        i2cExit();
+        return false;
+    }
+
+    bool is_set = reason != REBOOT_REASON_NONE;
+    bool is_done = !is_set || write_reboot_reason(&session, reason);
+    // A reason left half written, or not followed by a reboot, would act at the next reboot of the console
+    if (!is_done || !is_set) clear_reboot_reason(&session);
+
+    i2csessionClose(&session);
+    i2cExit();
+    return is_done;
+}
+
+/**
+ * @brief Restarts a Mariko into Hekate with a reboot reason kept by the RTC.
+ * @param reason Reboot reason Hekate acts on when it starts.
+ * @return false if the request failed.
+ */
+static bool reboot_mariko_with_reason(u16 reason) {
+    if (!set_mariko_reboot_reason(reason)) {
+        LOG_ERROR("The RTC did not keep the reboot reason");
+        return false;
+    }
+
+    // The system shuts down cleanly, like the reboot of the HOME menu: the microSD is closed before the modchip starts Hekate
+    if (platform_reboot()) return true;
+
+    set_mariko_reboot_reason(REBOOT_REASON_NONE);
+    return false;
+}
+
+bool platform_reboot_to_ums(void) {
+    if (platform_is_mariko()) return reboot_mariko_with_reason(REBOOT_REASON_UMS);
+
+    return reboot_erista_with_config(0, false, HEKATE_EXTRA_UMS);
+}
+
+bool platform_reboot_to_hekate_entry(int index, bool is_in_ini_folder) {
+    if (!platform_is_mariko()) return reboot_erista_with_config(index, is_in_ini_folder, 0);
+
+    // The reboot reason keeps the entry on 4 bits
+    if (index < 1 || index > REBOOT_REASON_MAX_INDEX) return false;
+
+    u16 list = is_in_ini_folder ? 1 : 0;
+    u16 reason = REBOOT_REASON_ENTRY | (u16)(index << REBOOT_REASON_INDEX_SHIFT) | (u16)(list << REBOOT_REASON_LIST_SHIFT);
+    return reboot_mariko_with_reason(reason);
 }
 
 bool platform_open_system_sounds(char *path, size_t length) {

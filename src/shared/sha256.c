@@ -2,6 +2,18 @@
 
 #include <string.h>
 
+/**
+ * @brief State of a hash computed in C, kept in the room of a Sha256Hasher.
+ */
+typedef struct {
+    uint32_t state[8];
+    uint64_t length;
+    uint8_t block[SHA256_BLOCK_BYTES];
+    size_t block_length;
+} SoftwareHasher;
+
+_Static_assert(sizeof(SoftwareHasher) <= sizeof(Sha256Hasher), "Sha256Hasher is too small for the hash in C");
+
 // Fractional parts of the cube roots of the first 64 primes (FIPS 180-4)
 static const uint32_t ROUND_CONSTANTS[64] = {
     0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5, 0x3956C25B, 0x59F111F1, 0x923F82A4, 0xAB1C5ED5,
@@ -83,37 +95,40 @@ static void process_block(uint32_t *state, const uint8_t *block) {
 }
 
 void sha256_init(Sha256Hasher *context) {
-    memcpy(context->state, INITIAL_STATE, sizeof(INITIAL_STATE));
-    context->length = 0;
-    context->block_length = 0;
+    SoftwareHasher *hasher = (SoftwareHasher *)context;
+    memcpy(hasher->state, INITIAL_STATE, sizeof(INITIAL_STATE));
+    hasher->length = 0;
+    hasher->block_length = 0;
 }
 
 void sha256_update(Sha256Hasher *context, const void *data, size_t size) {
+    SoftwareHasher *hasher = (SoftwareHasher *)context;
     const uint8_t *bytes = data;
-    context->length += size;
+    hasher->length += size;
 
     while (size > 0) {
-        size_t count = SHA256_BLOCK_BYTES - context->block_length;
+        size_t count = SHA256_BLOCK_BYTES - hasher->block_length;
         if (count > size) count = size;
 
-        memcpy(context->block + context->block_length, bytes, count);
-        context->block_length += count;
+        memcpy(hasher->block + hasher->block_length, bytes, count);
+        hasher->block_length += count;
         bytes += count;
         size -= count;
 
-        if (context->block_length == SHA256_BLOCK_BYTES) {
-            process_block(context->state, context->block);
-            context->block_length = 0;
+        if (hasher->block_length == SHA256_BLOCK_BYTES) {
+            process_block(hasher->state, hasher->block);
+            hasher->block_length = 0;
         }
     }
 }
 
 void sha256_final(Sha256Hasher *context, uint8_t *hash) {
-    uint64_t bit_length = context->length * 8;
+    SoftwareHasher *hasher = (SoftwareHasher *)context;
+    uint64_t bit_length = hasher->length * 8;
 
     // A 1 bit, zeros up to 8 bytes before the end of a block, then the length in bits
     uint8_t padding[SHA256_BLOCK_BYTES] = { 0x80 };
-    size_t padding_length = context->block_length < 56 ? 56 - context->block_length : 120 - context->block_length;
+    size_t padding_length = hasher->block_length < 56 ? 56 - hasher->block_length : 120 - hasher->block_length;
     sha256_update(context, padding, padding_length);
 
     uint8_t length_bytes[8];
@@ -121,10 +136,10 @@ void sha256_final(Sha256Hasher *context, uint8_t *hash) {
     sha256_update(context, length_bytes, sizeof(length_bytes));
 
     for (int index = 0; index < 8; index++) {
-        hash[index * 4] = (uint8_t)(context->state[index] >> 24);
-        hash[index * 4 + 1] = (uint8_t)(context->state[index] >> 16);
-        hash[index * 4 + 2] = (uint8_t)(context->state[index] >> 8);
-        hash[index * 4 + 3] = (uint8_t)context->state[index];
+        hash[index * 4] = (uint8_t)(hasher->state[index] >> 24);
+        hash[index * 4 + 1] = (uint8_t)(hasher->state[index] >> 16);
+        hash[index * 4 + 2] = (uint8_t)(hasher->state[index] >> 8);
+        hash[index * 4 + 3] = (uint8_t)hasher->state[index];
     }
 }
 

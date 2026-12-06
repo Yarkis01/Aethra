@@ -27,11 +27,41 @@ void platform_read_system_info(SystemInfo *info) {
     info->nand_total = 57 * GIGABYTE;
     info->nand_free = 39 * GIGABYTE;
 
-    info->is_internet_connected = true;
-    info->wifi_bars = 3;
-    snprintf(info->network_name, sizeof(info->network_name), "Maison-5G");
-    snprintf(info->ip_address, sizeof(info->ip_address), "192.168.1.42");
+    platform_read_network(info);
     info->dns_mitm = 1;
+}
+
+uint64_t platform_get_file_part_size(void) {
+    return 0;
+}
+
+bool platform_set_concatenation_file(const char *path) {
+    LOG_WARN("Concatenation files only exist on the Switch: %s", path);
+    return false;
+}
+
+bool platform_read_sd_space(uint64_t *total, uint64_t *free_space) {
+    *total = 512 * GIGABYTE;
+    *free_space = 100 * GIGABYTE;
+    return true;
+}
+
+bool platform_read_console_space(uint64_t *total, uint64_t *free_space) {
+    *total = 57 * GIGABYTE;
+    *free_space = 39 * GIGABYTE;
+    return true;
+}
+
+bool platform_open_wifi_settings(void) {
+    return false;
+}
+
+void platform_read_network(SystemInfo *info) {
+    bool is_connected = getenv("AETHRA_NO_WIFI") == NULL;
+    info->is_internet_connected = is_connected;
+    info->wifi_bars = is_connected ? 3 : 0;
+    snprintf(info->network_name, sizeof(info->network_name), "%s", is_connected ? "Maison-5G" : "");
+    snprintf(info->ip_address, sizeof(info->ip_address), "%s", is_connected ? "192.168.1.42" : "");
 }
 
 void platform_read_performance(PerformanceInfo *info) {
@@ -58,7 +88,8 @@ bool platform_is_mariko(void) {
 }
 
 bool platform_is_hekate_available(void) {
-    return true;
+    // Set AETHRA_NO_HEKATE to see the screens of a console without Hekate in the simulator
+    return getenv("AETHRA_NO_HEKATE") == NULL;
 }
 
 bool platform_power_off(void) {
@@ -73,6 +104,16 @@ bool platform_reboot(void) {
 
 bool platform_reboot_to_hekate(void) {
     LOG_INFO("Simulated reboot to Hekate");
+    return true;
+}
+
+bool platform_reboot_to_ums(void) {
+    LOG_INFO("Simulated reboot to Hekate UMS");
+    return true;
+}
+
+bool platform_reboot_to_hekate_entry(int index, bool is_in_ini_folder) {
+    LOG_INFO("Simulated reboot to Hekate entry %d of %s", index, is_in_ini_folder ? "the ini folder" : "hekate_ipl.ini");
     return true;
 }
 

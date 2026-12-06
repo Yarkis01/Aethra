@@ -32,6 +32,14 @@ bool text_texture_set(TextTexture *text_texture, SDL_Renderer *renderer, TTF_Fon
     return true;
 }
 
+bool text_texture_set_centered(TextTexture *text_texture, SDL_Renderer *renderer, TTF_Font *font, const char *text, int wrap_width) {
+    // The fonts are shared: the alignment goes back to the left for the other texts
+    TTF_SetFontWrappedAlign(font, TTF_WRAPPED_ALIGN_CENTER);
+    bool is_set = text_texture_set(text_texture, renderer, font, text, wrap_width);
+    TTF_SetFontWrappedAlign(font, TTF_WRAPPED_ALIGN_LEFT);
+    return is_set;
+}
+
 void text_texture_destroy(TextTexture *text_texture) {
     if (text_texture->texture != NULL) SDL_DestroyTexture(text_texture->texture);
 

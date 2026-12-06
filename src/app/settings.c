@@ -12,6 +12,8 @@
 #define SECTION_INTERFACE "interface"
 #define SECTION_GENERAL "general"
 #define SECTION_HOMEBREW "homebrew"
+#define SECTION_FTP "ftp"
+#define SECTION_MTP "mtp"
 
 #define KEY_THEME "theme"
 #define KEY_LANGUAGE "language"
@@ -21,6 +23,12 @@
 #define KEY_SCREEN_OFF_DELAY "screen_off_delay"
 #define KEY_FAVORITE "favorite"
 #define KEY_HIDDEN "hidden"
+#define KEY_PORT "port"
+#define KEY_USER "user"
+#define KEY_PASSWORD "password"
+#define KEY_READ_ONLY "read_only"
+#define KEY_INSTALL "install"
+#define KEY_INSTALL_TARGET "install_target"
 
 #define VALUE_TRUE "true"
 #define VALUE_FALSE "false"
@@ -28,8 +36,11 @@
 #define SETTINGS_PATH_LENGTH 512
 
 #define DEFAULT_SCREEN_OFF_DELAY 300
+#define MAX_PORT 65535
 
 // Names written in the file, indexed by their enum value
+static const char *const INSTALL_TARGET_NAMES[SETTINGS_INSTALL_TARGET_COUNT] = { "sd_card", "console" };
+
 static const char *const THEME_NAMES[THEME_MODE_COUNT] = {
     [THEME_MODE_DARK] = "dark",
     [THEME_MODE_OLED] = "oled",
@@ -46,6 +57,7 @@ static const char *const TAB_NAMES[APP_TAB_COUNT] = {
     [APP_TAB_SETTINGS] = "settings",
     [APP_TAB_SYSTEM] = "system",
     [APP_TAB_HOMEBREW] = "homebrew",
+    [APP_TAB_TRANSFERS] = "transfers",
 };
 
 /**
@@ -94,6 +106,20 @@ static void read_screen_off_delay(int *target, const char *value) {
     if (delay < 0 || delay > SETTINGS_MAX_SCREEN_OFF_DELAY) return;
 
     *target = (int)delay;
+}
+
+/**
+ * @brief Reads a port, keeping the current one when the text is not a valid port.
+ * @param target Value to update.
+ * @param value Text read from the file.
+ */
+static void read_port(int *target, const char *value) {
+    char *end = NULL;
+    long port = strtol(value, &end, 10);
+    if (end == value || *end != '\0') return;
+    if (port < 1 || port > MAX_PORT) return;
+
+    *target = (int)port;
 }
 
 /**
@@ -222,6 +248,24 @@ static void handle_entry(void *context, const char *section, const char *key, co
         return;
     }
 
+    if (strcmp(section, SECTION_FTP) == 0) {
+        if (strcmp(key, KEY_PORT) == 0) read_port(&settings->ftp_port, value);
+        else if (strcmp(key, KEY_USER) == 0) snprintf(settings->ftp_user, sizeof(settings->ftp_user), "%s", value);
+        else if (strcmp(key, KEY_PASSWORD) == 0) snprintf(settings->ftp_password, sizeof(settings->ftp_password), "%s", value);
+        else if (strcmp(key, KEY_READ_ONLY) == 0) read_bool(&settings->is_ftp_read_only, value);
+        return;
+    }
+
+    if (strcmp(section, SECTION_MTP) == 0) {
+        if (strcmp(key, KEY_INSTALL) == 0) {
+            read_bool(&settings->is_mtp_install_enabled, value);
+        } else if (strcmp(key, KEY_INSTALL_TARGET) == 0) {
+            int target = find_name(INSTALL_TARGET_NAMES, SETTINGS_INSTALL_TARGET_COUNT, value);
+            if (target >= 0) settings->mtp_install_target = (SettingsInstallTarget)target;
+        }
+        return;
+    }
+
     // Each favorite and each hidden homebrew is its own "favorite = path" or "hidden = path" line
     if (strcmp(section, SECTION_HOMEBREW) != 0) return;
     if (strcmp(key, KEY_FAVORITE) == 0) add_path(get_favorites(settings), value);
@@ -246,13 +290,29 @@ static bool write_settings(FILE *file, const Settings *settings) {
         "\n"
         "[" SECTION_GENERAL "]\n"
         KEY_STARTUP_TAB " = %s\n"
-        KEY_SCREEN_OFF_DELAY " = %d\n",
+        KEY_SCREEN_OFF_DELAY " = %d\n"
+        "\n"
+        "[" SECTION_FTP "]\n"
+        KEY_PORT " = %d\n"
+        KEY_USER " = %s\n"
+        KEY_PASSWORD " = %s\n"
+        KEY_READ_ONLY " = %s\n"
+        "\n"
+        "[" SECTION_MTP "]\n"
+        KEY_INSTALL " = %s\n"
+        KEY_INSTALL_TARGET " = %s\n",
         THEME_NAMES[settings->theme],
         LANGUAGE_NAMES[settings->language],
         settings->is_animations_enabled ? VALUE_TRUE : VALUE_FALSE,
         settings->is_sound_effects_enabled ? VALUE_TRUE : VALUE_FALSE,
         TAB_NAMES[settings->startup_tab],
-        settings->screen_off_delay
+        settings->screen_off_delay,
+        settings->ftp_port,
+        settings->ftp_user,
+        settings->ftp_password,
+        settings->is_ftp_read_only ? VALUE_TRUE : VALUE_FALSE,
+        settings->is_mtp_install_enabled ? VALUE_TRUE : VALUE_FALSE,
+        INSTALL_TARGET_NAMES[settings->mtp_install_target]
     );
 
     return written > 0;
@@ -335,6 +395,12 @@ void settings_set_defaults(Settings *settings) {
     settings->screen_off_delay = DEFAULT_SCREEN_OFF_DELAY;
     settings->favorite_count = 0;
     settings->hidden_count = 0;
+    settings->ftp_port = SETTINGS_DEFAULT_FTP_PORT;
+    settings->ftp_user[0] = '\0';
+    settings->ftp_password[0] = '\0';
+    settings->is_ftp_read_only = false;
+    settings->is_mtp_install_enabled = true;
+    settings->mtp_install_target = SETTINGS_INSTALL_SD_CARD;
 }
 
 void settings_reset_keeping_homebrews(Settings *settings) {
@@ -351,7 +417,13 @@ bool settings_equals(const Settings *first, const Settings *second) {
         || first->is_animations_enabled != second->is_animations_enabled
         || first->is_sound_effects_enabled != second->is_sound_effects_enabled
         || first->startup_tab != second->startup_tab
-        || first->screen_off_delay != second->screen_off_delay) {
+        || first->screen_off_delay != second->screen_off_delay
+        || first->ftp_port != second->ftp_port
+        || strcmp(first->ftp_user, second->ftp_user) != 0
+        || strcmp(first->ftp_password, second->ftp_password) != 0
+        || first->is_ftp_read_only != second->is_ftp_read_only
+        || first->is_mtp_install_enabled != second->is_mtp_install_enabled
+        || first->mtp_install_target != second->mtp_install_target) {
         return false;
     }
 
@@ -417,7 +489,7 @@ const char *settings_get_tab_name(AppTab tab) {
 
 void settings_log(const Settings *settings) {
     LOG_INFO(
-        "Settings: theme %s, language %s, animations %s, sound effects %s, startup tab %s, screen off %d s, %d favorite(s), %d hidden homebrew(s)",
+        "Settings: theme %s, language %s, animations %s, sound effects %s, startup tab %s, screen off %d s, %d favorite(s), %d hidden homebrew(s), FTP port %d, %s, %s, MTP install %s to %s",
         THEME_NAMES[settings->theme],
         LANGUAGE_NAMES[settings->language],
         get_switch_name(settings->is_animations_enabled),
@@ -425,7 +497,12 @@ void settings_log(const Settings *settings) {
         TAB_NAMES[settings->startup_tab],
         settings->screen_off_delay,
         settings->favorite_count,
-        settings->hidden_count
+        settings->hidden_count,
+        settings->ftp_port,
+        settings->ftp_user[0] != '\0' ? "with a password" : "anonymous",
+        settings->is_ftp_read_only ? "read only" : "read and write",
+        get_switch_name(settings->is_mtp_install_enabled),
+        INSTALL_TARGET_NAMES[settings->mtp_install_target]
     );
 }
 
@@ -442,4 +519,14 @@ void settings_log_changes(const Settings *before, const Settings *after) {
         LOG_INFO("Setting startup tab: %s -> %s", TAB_NAMES[before->startup_tab], TAB_NAMES[after->startup_tab]);
     if (before->screen_off_delay != after->screen_off_delay)
         LOG_INFO("Setting screen off: %d s -> %d s", before->screen_off_delay, after->screen_off_delay);
+    if (before->ftp_port != after->ftp_port) LOG_INFO("Setting FTP port: %d -> %d", before->ftp_port, after->ftp_port);
+    // The user name and password stay out of the log
+    if (strcmp(before->ftp_user, after->ftp_user) != 0) LOG_INFO("Setting FTP user name changed");
+    if (strcmp(before->ftp_password, after->ftp_password) != 0) LOG_INFO("Setting FTP password changed");
+    if (before->is_ftp_read_only != after->is_ftp_read_only)
+        LOG_INFO("Setting FTP read only: %s", get_switch_name(after->is_ftp_read_only));
+    if (before->is_mtp_install_enabled != after->is_mtp_install_enabled)
+        LOG_INFO("Setting MTP install: %s", get_switch_name(after->is_mtp_install_enabled));
+    if (before->mtp_install_target != after->mtp_install_target)
+        LOG_INFO("Setting MTP install target: %s", INSTALL_TARGET_NAMES[after->mtp_install_target]);
 }

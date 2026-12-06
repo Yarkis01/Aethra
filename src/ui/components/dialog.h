@@ -10,8 +10,11 @@
 #include "ui/text_texture.h"
 #include "ui/theme.h"
 
-/** Most choices a dialog can list. */
-#define DIALOG_MAX_ITEMS 6
+/** Most choices a dialog can list; past a few, the list scrolls. */
+#define DIALOG_MAX_ITEMS 16
+
+/** Longest text of a choice written by the caller, terminator included. */
+#define DIALOG_ITEM_TEXT_LENGTH 64
 
 /** Value of an icon field that shows no icon. */
 #define DIALOG_NO_ICON ICON_COUNT
@@ -21,6 +24,19 @@
 
 /** Longest text written by the caller of a dialog, terminator included. */
 #define DIALOG_TEXT_LENGTH 320
+
+/**
+ * @brief What a choice shows on its right, to set a value in place.
+ */
+typedef enum {
+    DIALOG_CONTROL_NONE,
+    /** An on and off switch, showing is_on. */
+    DIALOG_CONTROL_SWITCH,
+    /** A field showing value, typed with the keyboard of the console. */
+    DIALOG_CONTROL_FIELD,
+    /** A field showing value, picked among a few with A. */
+    DIALOG_CONTROL_CHOICE
+} DialogControl;
 
 /**
  * @brief One choice of a dialog.
@@ -33,6 +49,20 @@ typedef struct {
     bool is_enabled;
     /** Marks the current value of a setting with a check. */
     bool is_checked;
+    /** Starts a new group: a separator line is drawn above the choice. Ignored on the first choice. */
+    bool is_group_start;
+    /** Marks a choice that destroys data: drawn in the danger color. */
+    bool is_destructive;
+    /** Texts written by the caller, such as a name read from a file: used instead of title and subtitle when not empty. */
+    char custom_title[DIALOG_ITEM_TEXT_LENGTH];
+    char custom_subtitle[DIALOG_ITEM_TEXT_LENGTH];
+    DialogControl control;
+    /** State of a switch. */
+    bool is_on;
+    /** Text of a field. */
+    char value[DIALOG_ITEM_TEXT_LENGTH];
+    /** Shows the value dimmed, when it only tells that the field is empty. */
+    bool is_value_placeholder;
 } DialogItem;
 
 /**
@@ -60,6 +90,9 @@ typedef struct {
     /** Shows a Y hint with this label, between A and B, when is_quick_shown is set. */
     StringId quick_label;
     bool is_quick_shown;
+    /** Alert layout: alert_icon in a circle above the title, the title and message centered, the choices too. */
+    bool is_alert;
+    IconId alert_icon;
 } DialogContent;
 
 /**
@@ -80,6 +113,7 @@ typedef enum {
 typedef struct {
     TextTexture title;
     TextTexture subtitle;
+    TextTexture value;
 } DialogItemTexts;
 
 /**
@@ -102,6 +136,10 @@ typedef struct {
     TextTexture cancel_label;
     /** Rectangle of the panel, computed when the texts are rendered. */
     SDL_FRect panel;
+    /** Height of the choices shown at once, less than their full height when the list scrolls. */
+    float list_height;
+    /** Distance the list is scrolled by, keeping the focused choice in view. */
+    float scroll;
 } Dialog;
 
 /**

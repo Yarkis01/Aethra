@@ -78,6 +78,7 @@ static const StringId TAB_LABELS[APP_TAB_COUNT] = {
     [APP_TAB_SETTINGS] = STR_TAB_SETTINGS,
     [APP_TAB_SYSTEM] = STR_TAB_SYSTEM,
     [APP_TAB_HOMEBREW] = STR_TAB_HOMEBREW,
+    [APP_TAB_TRANSFERS] = STR_TAB_TRANSFERS,
 };
 
 // Fixed dark tile behind the logo, the same in every theme like an app icon
@@ -294,11 +295,11 @@ static void open_language_dialog(SettingsTab *tab, TabContext *context) {
     };
     for (int index = 0; index < SETTINGS_LANGUAGE_COUNT; index++) {
         content.items[index] = (DialogItem){
-            DIALOG_NO_ICON,
-            LANGUAGE_LABELS[index],
-            DIALOG_NO_TEXT,
-            true,
-            index == (int)context->settings->language,
+            .icon = DIALOG_NO_ICON,
+            .title = LANGUAGE_LABELS[index],
+            .subtitle = DIALOG_NO_TEXT,
+            .is_enabled = true,
+            .is_checked = index == (int)context->settings->language,
         };
     }
 

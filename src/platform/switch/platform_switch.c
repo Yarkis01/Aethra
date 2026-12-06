@@ -383,8 +383,37 @@ void platform_get_status(PlatformStatus *status) {
 }
 
 void platform_set_backlight(bool is_on) {
+    // Through the applet service, the backlight is off for Aethra only: the system lights it again on the HOME menu
+    Result result = appletSetLcdBacklightOffEnabled(!is_on);
+    if (R_SUCCEEDED(result)) return;
+
+    // lbl sets the backlight of the whole console, which stays off after leaving Aethra
+    LOG_WARN("The applet service cannot set the backlight (0x%X), lbl is used instead", (unsigned int)result);
     if (!s_is_lbl_ready) return;
 
     if (is_on) lblSwitchBacklightOn(0);
     else lblSwitchBacklightOff(0);
+}
+
+void platform_set_background_running(bool is_running) {
+    AppletType type = appletGetAppletType();
+    if (type != AppletType_Application && type != AppletType_SystemApplication) return;
+
+    // Without suspension the threads go on behind the HOME menu; the default suspends them there
+    AppletFocusHandlingMode mode = is_running ? AppletFocusHandlingMode_NoSuspend : AppletFocusHandlingMode_SuspendHomeSleep;
+    Result result = appletSetFocusHandlingMode(mode);
+    if (R_FAILED(result)) LOG_WARN("appletSetFocusHandlingMode failed: 0x%X", (unsigned int)result);
+}
+
+bool platform_is_in_focus(void) {
+    return appletGetFocusState() == AppletFocusState_InFocus;
+}
+
+void platform_set_keep_awake(bool is_awake) {
+    // Auto sleep only applies to an application; the media playback state also keeps an applet awake and the screen undimmed
+    Result result = appletSetAutoSleepDisabled(is_awake);
+    if (R_FAILED(result)) LOG_WARN("appletSetAutoSleepDisabled failed: 0x%X", (unsigned int)result);
+
+    result = appletSetMediaPlaybackState(is_awake);
+    if (R_FAILED(result)) LOG_WARN("appletSetMediaPlaybackState failed: 0x%X", (unsigned int)result);
 }

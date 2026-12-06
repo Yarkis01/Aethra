@@ -399,3 +399,15 @@ void platform_get_status(PlatformStatus *status) {
 void platform_set_backlight(bool is_on) {
     LOG_INFO("Simulated backlight %s", is_on ? "on" : "off");
 }
+
+void platform_set_background_running(bool is_running) {
+    (void)is_running;
+}
+
+bool platform_is_in_focus(void) {
+    return true;
+}
+
+void platform_set_keep_awake(bool is_awake) {
+    LOG_INFO("Simulated keep awake %s", is_awake ? "on" : "off");
+}

@@ -26,6 +26,7 @@ pkg_check_modules(SDL REQUIRED sdl2 SDL2_ttf SDL2_image)
 
 set(COMMON_SOURCES
     src/main.c
+    src/platform/network.c
     src/app/app.c
     src/app/settings.c
     src/features/forwarder/forwarder_builder.c
@@ -37,8 +38,24 @@ set(COMMON_SOURCES
     src/features/homebrew/homebrew_library.c
     src/features/homebrew/icon_picker.c
     src/features/homebrew/homebrew_tab.c
+    src/features/install/content_meta.c
+    src/features/install/installer.c
+    src/features/install/package_reader.c
     src/features/settings/settings_tab.c
+    src/features/system/hekate_boot_entries.c
     src/features/system/system_tab.c
+    src/features/transfers/album_index.c
+    src/features/transfers/file_reader.c
+    src/features/transfers/file_writer.c
+    src/features/transfers/ftp_page.c
+    src/features/transfers/ftp_path.c
+    src/features/transfers/ftp_server.c
+    src/features/transfers/install_texts.c
+    src/features/transfers/mtp_page.c
+    src/features/transfers/mtp_server.c
+    src/features/transfers/mtp_session.c
+    src/features/transfers/transfer_speed.c
+    src/features/transfers/transfers_tab.c
     src/shared/audio/dsp_adpcm.c
     src/shared/audio/sound_archive.c
     src/shared/byte_buffer.c
@@ -49,12 +66,12 @@ set(COMMON_SOURCES
     src/shared/i18n/lang_fr.c
     src/shared/ini.c
     src/shared/logger.c
-    src/shared/sha256.c
     src/ui/components/controls.c
     src/ui/components/dialog.c
     src/ui/components/footer.c
     src/ui/components/header.c
     src/ui/components/tab_bar.c
+    src/ui/dissolve.c
     src/ui/draw.c
     src/ui/icons.c
     src/ui/navigation.c
@@ -67,15 +84,24 @@ set(COMMON_SOURCES
 
 if(NINTENDO_SWITCH)
     set(PLATFORM_SOURCES
+        src/platform/switch/album_switch.c
         src/platform/switch/forwarder_switch.c
+        src/platform/switch/sha256_switch.c
+        src/platform/switch/install_switch.c
         src/platform/switch/platform_switch.c
         src/platform/switch/system_switch.c
+        src/platform/switch/usb_switch.c
     )
 else()
     set(PLATFORM_SOURCES
+        src/platform/desktop/album_desktop.c
         src/platform/desktop/input_script.c
+        src/platform/desktop/install_desktop.c
         src/platform/desktop/platform_desktop.c
+        # SHA-256 in C: the Switch uses the instructions of its processor instead, in sha256_switch.c
+        src/shared/sha256.c
         src/platform/desktop/system_desktop.c
+        src/platform/desktop/usb_desktop.c
     )
 endif()
 
@@ -120,7 +146,9 @@ else()
     endif()
     target_link_libraries(aethra PRIVATE ${DESKTOP_LDFLAGS})
 
-    if(NOT WIN32)
+    if(WIN32)
+        target_link_libraries(aethra PRIVATE ws2_32)
+    else()
         target_link_libraries(aethra PRIVATE m)
     endif()
 

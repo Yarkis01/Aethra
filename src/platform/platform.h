@@ -200,16 +200,65 @@ Language platform_get_system_language(void);
 void platform_get_status(PlatformStatus *status);
 
 /**
- * @brief Turns the backlight of the screen on or off. Does nothing on desktop.
+ * @brief Turns the backlight of the screen on or off, for Aethra only: other screens keep theirs. Does nothing on desktop.
  * @param is_on true to turn the backlight on.
  */
 void platform_set_backlight(bool is_on);
+
+/**
+ * @brief Keeps the console from going to sleep on its own, or lets it sleep again. Does nothing on desktop.
+ * @param is_awake true to keep the console awake.
+ */
+void platform_set_keep_awake(bool is_awake);
+
+/**
+ * @brief Keeps Aethra running while the HOME menu covers it, so that a server goes on. Only in application mode: an
+ * applet is paused by the system anyway.
+ * @param is_running true while a server runs.
+ */
+void platform_set_background_running(bool is_running);
+
+/**
+ * @brief Tells whether Aethra is on screen.
+ * @return false while the HOME menu or another applet covers it and it keeps running behind; always true on desktop.
+ */
+bool platform_is_in_focus(void);
 
 /**
  * @brief Reads the information shown in the system tab. Simulated on desktop.
  * @param info Information to fill.
  */
 void platform_read_system_info(SystemInfo *info);
+
+/**
+ * @brief Reads only the network part of the system information: connection, network name and IP address.
+ * Simulated on desktop, where the AETHRA_NO_WIFI variable disconnects it.
+ * @param info Information whose network fields are filled; the other fields are left as they are.
+ */
+void platform_read_network(SystemInfo *info);
+
+/**
+ * @brief Opens the screen of the console that connects to a Wi-Fi network, and waits for it to close.
+ * @return false when it cannot be opened, always on desktop.
+ */
+bool platform_open_wifi_settings(void);
+
+/**
+ * @brief Reads only the size and free space of the microSD, which a thread may ask for. Simulated on desktop.
+ * @param total Receives the size, in bytes.
+ * @param free_space Receives the free space, in bytes.
+ * @return false when they cannot be read.
+ */
+bool platform_read_sd_space(uint64_t *total, uint64_t *free_space);
+
+/**
+ * @brief Reads only the size and free space of the memory of the console, where games can be installed.
+ * Simulated on desktop.
+ * @param total Receives the size, in bytes.
+ * @param free_space Receives the free space, in bytes.
+ * @return false when they cannot be read.
+ */
+bool platform_read_console_space(uint64_t *total, uint64_t *free_space);
 
 /**
  * @brief Reads the clocks, loads, temperatures and memory use. Simulated on desktop.
@@ -233,6 +282,20 @@ bool platform_is_mariko(void);
 bool platform_is_hekate_available(void);
 
 /**
+ * @brief Gets the size of the parts of a file too large for the microSD: the FAT32 of the Switch stops at 4 GB,
+ * so a larger file is a folder of parts that the system reads as one file (a concatenation file).
+ * @return 0xFFFF0000 on the Switch, the size the system gives each part; 0 on desktop, which needs no parts.
+ */
+uint64_t platform_get_file_part_size(void);
+
+/**
+ * @brief Marks a folder holding the parts "00", "01"… of a file as that file, for the system and the homebrews.
+ * @param path Path of the folder.
+ * @return false when the mark cannot be set, or on desktop.
+ */
+bool platform_set_concatenation_file(const char *path);
+
+/**
  * @brief Turns the console off.
  * @return false if the request failed; on success the application is closed by the system.
  */
@@ -249,6 +312,20 @@ bool platform_reboot(void);
  * @return false if the request failed; on success the application is closed by the system.
  */
 bool platform_reboot_to_hekate(void);
+
+/**
+ * @brief Restarts the console into Hekate, which opens the microSD as a drive on the PC (USB mass storage).
+ * @return false if the request failed; on success the application is closed by the system.
+ */
+bool platform_reboot_to_ums(void);
+
+/**
+ * @brief Restarts the console into Hekate, which starts one of its boot entries at once.
+ * @param index Number of the entry in its list, from 1 (on Mariko, 15 at most).
+ * @param is_in_ini_folder true for an entry of the ini folder, false for one of hekate_ipl.ini.
+ * @return false if the request failed; on success the application is closed by the system.
+ */
+bool platform_reboot_to_hekate_entry(int index, bool is_in_ini_folder);
 
 /**
  * @brief Asks the homebrew loader to start a homebrew once Aethra has quit.

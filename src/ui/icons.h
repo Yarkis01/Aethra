@@ -16,7 +16,19 @@ typedef enum {
     ICON_TAB_SETTINGS,
     ICON_TAB_SYSTEM,
     ICON_TAB_HOMEBREW,
+    ICON_TAB_TRANSFERS,
+    ICON_TRANSFER_UMS,
+    ICON_USB,
+    /** Arrow leaving a frame: the action closes Aethra. */
+    ICON_EXIT,
+    ICON_EDIT,
+    ICON_CHOICE,
+    ICON_ARROW_UP,
+    ICON_ARROW_DOWN,
+    ICON_INFO,
+    ICON_INSTALL,
     ICON_CHECK,
+    ICON_CHEVRON_UP,
     ICON_CHEVRON_DOWN,
     ICON_CHEVRON_LEFT,
     ICON_CHEVRON_RIGHT,
@@ -30,6 +42,7 @@ typedef enum {
     ICON_IMAGE,
     ICON_EYE,
     ICON_EYE_OFF,
+    ICON_TRASH,
     /** Shape of a microSD card, filled; drawn twice to show how full it is. */
     ICON_SD_CARD,
     /** Body of a memory chip, filled. */

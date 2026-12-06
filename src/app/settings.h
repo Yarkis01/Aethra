@@ -29,6 +29,12 @@
 /** Longest path of a hidden homebrew, terminator included. */
 #define SETTINGS_HIDDEN_PATH_LENGTH 256
 
+/** Longest FTP user name or password, terminator included. */
+#define SETTINGS_FTP_TEXT_LENGTH 64
+
+/** Port of the FTP server until the user picks another. The standard 21 cannot be opened on the console. */
+#define SETTINGS_DEFAULT_FTP_PORT 5000
+
 /**
  * @brief Language chosen by the user.
  */
@@ -47,8 +53,19 @@ typedef enum {
     APP_TAB_SETTINGS,
     APP_TAB_SYSTEM,
     APP_TAB_HOMEBREW,
+    APP_TAB_TRANSFERS,
     APP_TAB_COUNT
 } AppTab;
+
+/**
+ * @brief Where the games sent to the install drive of MTP go.
+ */
+typedef enum {
+    SETTINGS_INSTALL_SD_CARD,
+    /** Memory of the console. */
+    SETTINGS_INSTALL_CONSOLE,
+    SETTINGS_INSTALL_TARGET_COUNT
+} SettingsInstallTarget;
 
 /**
  * @brief Preferences of the user, kept between launches.
@@ -68,6 +85,16 @@ typedef struct {
     /** Paths of the homebrews hidden from the grid, in the order they were hidden. */
     char hidden[SETTINGS_MAX_HIDDEN][SETTINGS_HIDDEN_PATH_LENGTH];
     int hidden_count;
+    /** Port of the FTP server, from 1 to 65535. */
+    int ftp_port;
+    /** Empty for an anonymous access. */
+    char ftp_user[SETTINGS_FTP_TEXT_LENGTH];
+    char ftp_password[SETTINGS_FTP_TEXT_LENGTH];
+    /** The PC can copy files from the microSD, but cannot change anything. */
+    bool is_ftp_read_only;
+    /** MTP shows a drive whose NSP and XCI files are installed as they come. */
+    bool is_mtp_install_enabled;
+    SettingsInstallTarget mtp_install_target;
 } Settings;
 
 /**

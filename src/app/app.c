@@ -9,6 +9,7 @@
 #include "features/homebrew/homebrew_tab.h"
 #include "features/settings/settings_tab.h"
 #include "features/system/system_tab.h"
+#include "features/transfers/transfers_tab.h"
 #include "platform/platform.h"
 #include "shared/i18n/i18n.h"
 #include "shared/logger.h"
@@ -24,6 +25,10 @@
 
 /** Longest frame taken into account, so that animations do not jump after a pause. */
 #define MAX_DELTA_TIME 0.1f
+/** Pause between two updates while behind the HOME menu, in milliseconds: no frame is shown there. */
+#define BACKGROUND_FRAME_MS 50
+/** Pause between two frames past which Aethra was suspended by the system (HOME menu, sleep), in seconds. */
+#define SUSPEND_GAP 1.0f
 
 /** Gap between the header and the tab bar. */
 #define TAB_BAR_MARGIN_TOP 16
@@ -48,6 +53,7 @@ static const TabBarSource TAB_SOURCES[APP_TAB_COUNT] = {
     [APP_TAB_SETTINGS] = { ICON_TAB_SETTINGS, STR_TAB_SETTINGS },
     [APP_TAB_SYSTEM] = { ICON_TAB_SYSTEM, STR_TAB_SYSTEM },
     [APP_TAB_HOMEBREW] = { ICON_TAB_HOMEBREW, STR_TAB_HOMEBREW },
+    [APP_TAB_TRANSFERS] = { ICON_TAB_TRANSFERS, STR_TAB_TRANSFERS },
 };
 
 
@@ -87,6 +93,7 @@ typedef struct {
     SettingsTab settings_tab;
     SystemTab system_tab;
     HomebrewTab homebrew_tab;
+    TransfersTab transfers_tab;
     Skin skin;
     Theme theme;
     Navigation navigation;
@@ -144,7 +151,8 @@ static FooterLabels get_active_footer_labels(const App *app) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_get_footer_labels(&app->settings_tab);
     case APP_TAB_SYSTEM: return system_tab_get_footer_labels(&app->system_tab);
-    default: return homebrew_tab_get_footer_labels(&app->homebrew_tab);
+    case APP_TAB_HOMEBREW: return homebrew_tab_get_footer_labels(&app->homebrew_tab);
+    default: return transfers_tab_get_footer_labels(&app->transfers_tab);
     }
 }
 
@@ -159,14 +167,18 @@ static FooterLabels get_active_footer_labels(const App *app) {
  * @return true while a page is open.
  */
 static bool has_active_tab_page(const App *app) {
-    return get_active_tab(app) == APP_TAB_HOMEBREW && homebrew_tab_has_page(&app->homebrew_tab);
+    AppTab tab = get_active_tab(app);
+    if (tab == APP_TAB_HOMEBREW) return homebrew_tab_has_page(&app->homebrew_tab);
+
+    return tab == APP_TAB_TRANSFERS && transfers_tab_has_page(&app->transfers_tab);
 }
 
 static bool is_active_tab_modal(const App *app) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_is_modal(&app->settings_tab);
     case APP_TAB_SYSTEM: return system_tab_is_modal(&app->system_tab);
-    default: return homebrew_tab_is_modal(&app->homebrew_tab);
+    case APP_TAB_HOMEBREW: return homebrew_tab_is_modal(&app->homebrew_tab);
+    default: return transfers_tab_is_modal(&app->transfers_tab);
     }
 }
 
@@ -180,7 +192,8 @@ static TabRequest dispatch_actions(App *app, uint32_t actions) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_handle_actions(&app->settings_tab, &app->tab_context, actions);
     case APP_TAB_SYSTEM: return system_tab_handle_actions(&app->system_tab, &app->tab_context, actions);
-    default: return homebrew_tab_handle_actions(&app->homebrew_tab, &app->tab_context, actions);
+    case APP_TAB_HOMEBREW: return homebrew_tab_handle_actions(&app->homebrew_tab, &app->tab_context, actions);
+    default: return transfers_tab_handle_actions(&app->transfers_tab, &app->tab_context, actions);
     }
 }
 
@@ -195,7 +208,8 @@ static TabRequest dispatch_tap(App *app, float x, float y) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_handle_tap(&app->settings_tab, &app->tab_context, x, y);
     case APP_TAB_SYSTEM: return system_tab_handle_tap(&app->system_tab, &app->tab_context, x, y);
-    default: return homebrew_tab_handle_tap(&app->homebrew_tab, &app->tab_context, x, y);
+    case APP_TAB_HOMEBREW: return homebrew_tab_handle_tap(&app->homebrew_tab, &app->tab_context, x, y);
+    default: return transfers_tab_handle_tap(&app->transfers_tab, &app->tab_context, x, y);
     }
 }
 
@@ -250,6 +264,7 @@ static bool app_init(App *app) {
     settings_tab_init(&app->settings_tab, &app->tab_context);
     system_tab_init(&app->system_tab, &app->tab_context);
     homebrew_tab_init(&app->homebrew_tab, &app->tab_context);
+    transfers_tab_init(&app->transfers_tab, &app->tab_context);
 
     FooterLabels labels = get_active_footer_labels(app);
     footer_init(&app->footer, &app->skin, &labels);
@@ -289,6 +304,7 @@ static void app_refresh_texts(App *app) {
     settings_tab_refresh_texts(&app->settings_tab, &app->tab_context);
     system_tab_refresh_texts(&app->system_tab, &app->tab_context);
     homebrew_tab_refresh_texts(&app->homebrew_tab, &app->tab_context);
+    transfers_tab_refresh_texts(&app->transfers_tab, &app->tab_context);
 }
 
 /**
@@ -337,6 +353,10 @@ static void app_turn_screen_on(App *app) {
  */
 static void app_handle_actions(App *app, uint32_t actions) {
     if (actions & (1u << ACTION_QUIT)) {
+        // A server running stops with Aethra: the transfers tab asks first
+        bool is_asked = get_active_tab(app) == APP_TAB_TRANSFERS && transfers_tab_confirm_quit(&app->transfers_tab, &app->tab_context);
+        if (is_asked) return;
+
         LOG_INFO("Quit with the plus button");
         app->is_running = false;
         return;
@@ -432,6 +452,28 @@ static bool has_user_input(uint32_t actions, const PlatformInput *input) {
 }
 
 /**
+ * @brief Checks whether a frame holds an input that turns the screen back on: a button or a touch.
+ *
+ * A stick does not count: brushed or drifting, it would light the screen up by mistake.
+ *
+ * @param actions Bit mask of the triggered actions.
+ * @param input Input state of the frame.
+ * @return true if a button was pressed or the screen touched.
+ */
+static bool is_wake_input(uint32_t actions, const PlatformInput *input) {
+    const uint32_t directions = (1u << ACTION_UP) | (1u << ACTION_DOWN) | (1u << ACTION_LEFT) | (1u << ACTION_RIGHT);
+    const uint32_t pad = (1u << CONTROLLER_BUTTON_UP)
+        | (1u << CONTROLLER_BUTTON_DOWN)
+        | (1u << CONTROLLER_BUTTON_LEFT)
+        | (1u << CONTROLLER_BUTTON_RIGHT);
+
+    // A direction only counts when it comes from the directional buttons
+    if ((actions & directions) != 0 && (input->controller.held_buttons & pad) == 0) actions &= ~directions;
+
+    return has_user_input(actions, input);
+}
+
+/**
  * @brief Reads the inputs of the frame and dispatches them.
  * @param app Application.
  * @param delta_time Time elapsed since the previous frame, in seconds.
@@ -447,17 +489,18 @@ static void app_handle_input(App *app, float delta_time) {
     }
 
     uint32_t actions = navigation_update(&app->navigation, input.held_actions, delta_time);
-    if (has_user_input(actions, &input)) {
-        app->idle_time = 0.0f;
 
-        // The input that wakes the screen up does nothing else, so that nothing happens unseen
-        if (app->is_screen_off) {
+    // While the screen is off, no input runs: nothing happens unseen, and the one that wakes it up does nothing else
+    if (app->is_screen_off) {
+        if (is_wake_input(actions, &input)) {
             LOG_INFO("Screen on");
             app_turn_screen_on(app);
             app->pointer.is_down = false;
-            return;
         }
+        return;
     }
+
+    if (has_user_input(actions, &input)) app->idle_time = 0.0f;
 
     app_handle_actions(app, actions);
     for (int index = 0; index < input.pointer_event_count; index++) {
@@ -485,6 +528,7 @@ static void app_update(App *app, float delta_time) {
 
     system_tab_update(&app->system_tab, &app->tab_context, delta_time, get_active_tab(app) == APP_TAB_SYSTEM);
     homebrew_tab_update(&app->homebrew_tab, &app->tab_context, delta_time);
+    transfers_tab_update(&app->transfers_tab, &app->tab_context, delta_time, get_active_tab(app) == APP_TAB_TRANSFERS);
 
     if (app->is_screen_off || app->settings.screen_off_delay <= 0) return;
 
@@ -504,6 +548,7 @@ static void draw_tab_content(App *app, AppTab tab) {
     if (tab == APP_TAB_SETTINGS) settings_tab_draw(&app->settings_tab, &app->tab_context);
     if (tab == APP_TAB_SYSTEM) system_tab_draw(&app->system_tab, &app->tab_context);
     if (tab == APP_TAB_HOMEBREW) homebrew_tab_draw(&app->homebrew_tab, &app->tab_context);
+    if (tab == APP_TAB_TRANSFERS) transfers_tab_draw(&app->transfers_tab, &app->tab_context);
 }
 
 /**
@@ -606,6 +651,7 @@ static void app_draw(App *app) {
         if (tab == APP_TAB_SETTINGS) settings_tab_draw_dialog(&app->settings_tab, &app->tab_context);
         if (tab == APP_TAB_SYSTEM) system_tab_draw_dialog(&app->system_tab, &app->tab_context);
         if (tab == APP_TAB_HOMEBREW) homebrew_tab_draw_dialog(&app->homebrew_tab, &app->tab_context);
+        if (tab == APP_TAB_TRANSFERS) transfers_tab_draw_dialog(&app->transfers_tab, &app->tab_context);
     }
 
     platform_present(&app->platform);
@@ -618,6 +664,7 @@ static void app_draw(App *app) {
 static void app_shutdown(App *app) {
     if (app->is_screen_off) platform_set_backlight(true);
 
+    transfers_tab_destroy(&app->transfers_tab);
     homebrew_tab_destroy(&app->homebrew_tab);
     system_tab_destroy(&app->system_tab);
     settings_tab_destroy(&app->settings_tab);
@@ -645,10 +692,28 @@ int app_run(void) {
     Uint64 frequency = SDL_GetPerformanceFrequency();
     Uint64 previous_counter = SDL_GetPerformanceCounter();
 
+    bool was_in_focus = true;
     while (app->is_running && platform_is_running()) {
         Uint64 counter = SDL_GetPerformanceCounter();
-        float delta_time = math_clamp((float)(counter - previous_counter) / (float)frequency, 0.0f, MAX_DELTA_TIME);
+        float elapsed = (float)(counter - previous_counter) / (float)frequency;
+        float delta_time = math_clamp(elapsed, 0.0f, MAX_DELTA_TIME);
         previous_counter = counter;
+
+        // Behind the HOME menu a server keeps running: the screen belongs to the system, so nothing is drawn
+        bool is_in_focus = platform_is_in_focus();
+        if (is_in_focus != was_in_focus) LOG_INFO(is_in_focus ? "Back in focus" : "Running behind the HOME menu");
+        was_in_focus = is_in_focus;
+        if (!is_in_focus) {
+            app_update(app, delta_time);
+            SDL_Delay(BACKGROUND_FRAME_MS);
+            continue;
+        }
+
+        // The system restores the screen state of Aethra when it comes back: the user left it, so it shows again
+        if (elapsed >= SUSPEND_GAP && app->is_screen_off) {
+            LOG_INFO("Screen on: back after %.1f s away", elapsed);
+            app_turn_screen_on(app);
+        }
 
         app_handle_input(app, delta_time);
         app_update(app, delta_time);

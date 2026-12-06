@@ -73,6 +73,10 @@ static void test_save_and_load(void) {
     saved.is_sound_effects_enabled = false;
     saved.startup_tab = APP_TAB_SYSTEM;
     saved.screen_off_delay = 60;
+    saved.ftp_port = 2121;
+    snprintf(saved.ftp_user, sizeof(saved.ftp_user), "switch");
+    snprintf(saved.ftp_password, sizeof(saved.ftp_password), "p=ss word");
+    saved.is_ftp_read_only = true;
     settings_toggle_favorite(&saved, "sdmc:/switch/first.nro");
     settings_toggle_favorite(&saved, "sdmc:/switch/second folder/second.nro");
     CHECK(settings_save(&saved));
@@ -260,6 +264,20 @@ static void test_reset_keeps_homebrews(void) {
     CHECK(settings_equals(&settings, &expected));
 }
 
+/**
+ * @brief Checks that an FTP port out of range keeps the default one.
+ */
+static void test_load_invalid_ftp_port(void) {
+    remove_files();
+    write_file(SETTINGS_PATH, "[ftp]\nport = 70000\nread_only = true\n");
+
+    Settings settings;
+    settings_set_defaults(&settings);
+    CHECK(settings_load(&settings));
+    CHECK_INT_EQ(settings.ftp_port, SETTINGS_DEFAULT_FTP_PORT);
+    CHECK(settings.is_ftp_read_only);
+}
+
 int main(void) {
     test_load_without_file();
     test_save_and_load();
@@ -271,6 +289,7 @@ int main(void) {
     test_save_and_load_hidden();
     test_hidden_limit();
     test_reset_keeps_homebrews();
+    test_load_invalid_ftp_port();
     remove_files();
     return TEST_RESULT();
 }

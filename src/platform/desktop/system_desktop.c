@@ -27,11 +27,25 @@ void platform_read_system_info(SystemInfo *info) {
     info->nand_total = 57 * GIGABYTE;
     info->nand_free = 39 * GIGABYTE;
 
-    info->is_internet_connected = true;
-    info->wifi_bars = 3;
-    snprintf(info->network_name, sizeof(info->network_name), "Maison-5G");
-    snprintf(info->ip_address, sizeof(info->ip_address), "192.168.1.42");
+    platform_read_network(info);
     info->dns_mitm = 1;
+}
+
+uint64_t platform_get_file_part_size(void) {
+    return 0;
+}
+
+bool platform_set_concatenation_file(const char *path) {
+    LOG_WARN("Concatenation files only exist on the Switch: %s", path);
+    return false;
+}
+
+void platform_read_network(SystemInfo *info) {
+    bool is_connected = getenv("AETHRA_NO_WIFI") == NULL;
+    info->is_internet_connected = is_connected;
+    info->wifi_bars = is_connected ? 3 : 0;
+    snprintf(info->network_name, sizeof(info->network_name), "%s", is_connected ? "Maison-5G" : "");
+    snprintf(info->ip_address, sizeof(info->ip_address), "%s", is_connected ? "192.168.1.42" : "");
 }
 
 void platform_read_performance(PerformanceInfo *info) {

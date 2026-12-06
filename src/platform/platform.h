@@ -206,10 +206,23 @@ void platform_get_status(PlatformStatus *status);
 void platform_set_backlight(bool is_on);
 
 /**
+ * @brief Keeps the console from going to sleep on its own, or lets it sleep again. Does nothing on desktop.
+ * @param is_awake true to keep the console awake.
+ */
+void platform_set_keep_awake(bool is_awake);
+
+/**
  * @brief Reads the information shown in the system tab. Simulated on desktop.
  * @param info Information to fill.
  */
 void platform_read_system_info(SystemInfo *info);
+
+/**
+ * @brief Reads only the network part of the system information: connection, network name and IP address.
+ * Simulated on desktop, where the AETHRA_NO_WIFI variable disconnects it.
+ * @param info Information whose network fields are filled; the other fields are left as they are.
+ */
+void platform_read_network(SystemInfo *info);
 
 /**
  * @brief Reads the clocks, loads, temperatures and memory use. Simulated on desktop.
@@ -231,6 +244,20 @@ bool platform_is_mariko(void);
  * @return true when Hekate is found on the microSD (or the console boots Hekate by itself).
  */
 bool platform_is_hekate_available(void);
+
+/**
+ * @brief Gets the size of the parts of a file too large for the microSD: the FAT32 of the Switch stops at 4 GB,
+ * so a larger file is a folder of parts that the system reads as one file (a concatenation file).
+ * @return 0xFFFF0000 on the Switch, the size the system gives each part; 0 on desktop, which needs no parts.
+ */
+uint64_t platform_get_file_part_size(void);
+
+/**
+ * @brief Marks a folder holding the parts "00", "01"… of a file as that file, for the system and the homebrews.
+ * @param path Path of the folder.
+ * @return false when the mark cannot be set, or on desktop.
+ */
+bool platform_set_concatenation_file(const char *path);
 
 /**
  * @brief Turns the console off.

@@ -26,6 +26,17 @@
 #define DIALOG_TEXT_LENGTH 320
 
 /**
+ * @brief What a choice shows on its right, to set a value in place.
+ */
+typedef enum {
+    DIALOG_CONTROL_NONE,
+    /** An on and off switch, showing is_on. */
+    DIALOG_CONTROL_SWITCH,
+    /** A field showing value, typed with the keyboard of the console. */
+    DIALOG_CONTROL_FIELD
+} DialogControl;
+
+/**
  * @brief One choice of a dialog.
  */
 typedef struct {
@@ -43,6 +54,13 @@ typedef struct {
     /** Texts written by the caller, such as a name read from a file: used instead of title and subtitle when not empty. */
     char custom_title[DIALOG_ITEM_TEXT_LENGTH];
     char custom_subtitle[DIALOG_ITEM_TEXT_LENGTH];
+    DialogControl control;
+    /** State of a switch. */
+    bool is_on;
+    /** Text of a field. */
+    char value[DIALOG_ITEM_TEXT_LENGTH];
+    /** Shows the value dimmed, when it only tells that the field is empty. */
+    bool is_value_placeholder;
 } DialogItem;
 
 /**
@@ -90,6 +108,7 @@ typedef enum {
 typedef struct {
     TextTexture title;
     TextTexture subtitle;
+    TextTexture value;
 } DialogItemTexts;
 
 /**

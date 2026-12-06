@@ -165,7 +165,10 @@ static FooterLabels get_active_footer_labels(const App *app) {
  * @return true while a page is open.
  */
 static bool has_active_tab_page(const App *app) {
-    return get_active_tab(app) == APP_TAB_HOMEBREW && homebrew_tab_has_page(&app->homebrew_tab);
+    AppTab tab = get_active_tab(app);
+    if (tab == APP_TAB_HOMEBREW) return homebrew_tab_has_page(&app->homebrew_tab);
+
+    return tab == APP_TAB_TRANSFERS && transfers_tab_has_page(&app->transfers_tab);
 }
 
 static bool is_active_tab_modal(const App *app) {
@@ -519,6 +522,7 @@ static void app_update(App *app, float delta_time) {
 
     system_tab_update(&app->system_tab, &app->tab_context, delta_time, get_active_tab(app) == APP_TAB_SYSTEM);
     homebrew_tab_update(&app->homebrew_tab, &app->tab_context, delta_time);
+    transfers_tab_update(&app->transfers_tab, &app->tab_context, delta_time, get_active_tab(app) == APP_TAB_TRANSFERS);
 
     if (app->is_screen_off || app->settings.screen_off_delay <= 0) return;
 

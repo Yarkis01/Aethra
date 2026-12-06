@@ -1,6 +1,7 @@
 #include "ui/components/dialog.h"
 
 #include "platform/platform.h"
+#include "ui/components/controls.h"
 #include "ui/draw.h"
 #include "ui/sound.h"
 
@@ -20,6 +21,16 @@
 #define ITEM_SUBTITLE_GAP 2
 #define ITEM_CHECK_SIZE 20
 #define ITEM_FOCUS_GAP 3
+
+// Field of a choice, typed with the keyboard of the console
+#define FIELD_WIDTH 200
+#define FIELD_HEIGHT 38
+#define FIELD_PADDING_LEFT 16
+#define FIELD_PADDING_RIGHT 12
+#define FIELD_ICON_SIZE 18
+#define FIELD_ICON_GAP 8
+#define FIELD_FONT_SIZE 15
+#define FIELD_TEXT_WIDTH (FIELD_WIDTH - FIELD_PADDING_LEFT - FIELD_PADDING_RIGHT - FIELD_ICON_SIZE - FIELD_ICON_GAP)
 
 #define GROUP_SPACING 10
 #define SEPARATOR_THICKNESS 1
@@ -260,6 +271,10 @@ static void render_texts(Dialog *dialog, Skin *skin) {
             const char *item_subtitle = item->custom_subtitle[0] != '\0' ? item->custom_subtitle : i18n_get(item->subtitle);
             text_texture_set(&texts->subtitle, renderer, skin_get_font(skin, ITEM_SUBTITLE_FONT_SIZE, false), item_subtitle, 0);
         }
+
+        text_texture_destroy(&texts->value);
+        if (item->control == DIALOG_CONTROL_FIELD && item->value[0] != '\0')
+            text_texture_set_fitted(&texts->value, renderer, skin_get_font(skin, FIELD_FONT_SIZE, true), item->value, FIELD_TEXT_WIDTH);
     }
 
     float items_height = get_items_height(content);
@@ -341,6 +356,35 @@ static void draw_hint(Skin *skin, const Theme *theme, SDL_FRect rect, const Text
 }
 
 /**
+ * @brief Draws the field of a choice: its value and a pencil telling the keyboard opens.
+ * @param skin Skin providing the shapes and icons.
+ * @param theme Theme providing the colors.
+ * @param item Choice.
+ * @param value Rendered value.
+ * @param right Right edge of the field.
+ * @param center_y Vertical center of the field.
+ * @param is_focused true when the choice is focused, which lights the field up.
+ */
+static void draw_field(
+    Skin *skin,
+    const Theme *theme,
+    const DialogItem *item,
+    const TextTexture *value,
+    float right,
+    float center_y,
+    bool is_focused
+) {
+    SDL_FRect field = { right - FIELD_WIDTH, center_y - FIELD_HEIGHT / 2.0f, FIELD_WIDTH, FIELD_HEIGHT };
+    draw_rounded_rect(skin, field, THEME_RADIUS_INNER, is_focused ? theme->colors.field : theme->colors.surface_raised);
+
+    float icon_x = field.x + field.w - FIELD_PADDING_RIGHT - FIELD_ICON_SIZE;
+    draw_icon(skin, ICON_EDIT, FIELD_ICON_SIZE, icon_x, center_y - FIELD_ICON_SIZE / 2.0f, theme->colors.text_secondary);
+
+    SDL_Color color = item->is_value_placeholder ? theme->colors.text_secondary : theme->colors.text_primary;
+    draw_text(skin->renderer, value, field.x + FIELD_PADDING_LEFT, center_y - value->height / 2.0f, color);
+}
+
+/**
  * @brief Draws one choice of the list.
  * @param dialog Dialog.
  * @param skin Skin providing the shapes and icons.
@@ -380,6 +424,10 @@ static void draw_item(const Dialog *dialog, Skin *skin, const Theme *theme, int 
         float check_x = rect.x + rect.w - ITEM_PADDING - ITEM_CHECK_SIZE;
         draw_icon(skin, ICON_CHECK, ITEM_CHECK_SIZE, check_x, center_y - ITEM_CHECK_SIZE / 2.0f, theme->colors.accent);
     }
+
+    float right = rect.x + rect.w - ITEM_PADDING;
+    if (item->control == DIALOG_CONTROL_SWITCH) controls_draw_switch(skin, theme, right, center_y, item->is_on);
+    if (item->control == DIALOG_CONTROL_FIELD) draw_field(skin, theme, item, &texts->value, right, center_y, is_focused);
 }
 
 /**
@@ -467,6 +515,7 @@ void dialog_close(Dialog *dialog) {
     for (int index = 0; index < DIALOG_MAX_ITEMS; index++) {
         text_texture_destroy(&dialog->item_texts[index].title);
         text_texture_destroy(&dialog->item_texts[index].subtitle);
+        text_texture_destroy(&dialog->item_texts[index].value);
     }
 
     text_texture_destroy(&dialog->confirm_glyph);

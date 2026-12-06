@@ -56,9 +56,15 @@ static const IconSource SOURCES[ICON_COUNT] = {
         "<path d='M8 7h11M15 3l4 4-4 4M16 17H5M9 13l-4 4 4 4' stroke-linejoin='round'/>",
     },
     [ICON_TRANSFER_UMS] = { 24, 24, 2.0f, "<path d='M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 8v4l3 2'/>" },
+    [ICON_USB] = {
+        24, 24, 2.0f,
+        "<path d='M12 3v15M9.5 5.5 12 3l2.5 2.5M12 15l-5-3V9M12 13l5-3V7.5'/><circle cx='12' cy='19.5' r='1.5'/>"
+        "<circle cx='7' cy='7.5' r='1.5'/><rect x='15.5' y='4.5' width='3' height='3'/>",
+    },
     [ICON_EXIT] = { 24, 24, 2.0f, "<path d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9'/>" },
     [ICON_CHECK] = { 24, 24, 2.5f, "<path d='m5 12 5 5 9-10'/>" },
     [ICON_EDIT] = { 24, 24, 2.0f, "<path d='M4 20h4L19 9l-4-4L4 16zM13 7l4 4'/>" },
+    [ICON_CHOICE] = { 24, 24, 2.0f, "<path d='m8 9 4-4 4 4M8 15l4 4 4-4'/>" },
     [ICON_ARROW_UP] = { 24, 24, 2.2f, "<path d='M12 20V6M6 12l6-6 6 6'/>" },
     [ICON_ARROW_DOWN] = { 24, 24, 2.2f, "<path d='M12 4v14M6 12l6 6 6-6'/>" },
     [ICON_INFO] = { 24, 24, 2.0f, "<circle cx='12' cy='12' r='9'/><path d='M12 11v5M12 8h.01'/>" },

@@ -6,6 +6,7 @@
 
 #include "app/tab_context.h"
 #include "features/transfers/ftp_page.h"
+#include "features/transfers/mtp_page.h"
 #include "platform/system_info.h"
 #include "ui/components/dialog.h"
 #include "ui/components/footer.h"
@@ -17,10 +18,13 @@
 /** Lines at the bottom of the FTP card: address and user name. */
 #define TRANSFERS_FTP_LINE_COUNT 2
 
+#define TRANSFERS_MTP_LINE_COUNT 2
+
 /**
  * @brief Cards of the tab, from left to right. MTP will come first, in the column left free.
  */
 typedef enum {
+    TRANSFERS_CARD_MTP,
     TRANSFERS_CARD_FTP,
     TRANSFERS_CARD_UMS,
     TRANSFERS_CARD_COUNT
@@ -47,11 +51,23 @@ typedef struct {
     Dialog ftp_options_dialog;
     /** Tells why the FTP server did not start. */
     Dialog message_dialog;
+    /** Tells that the console has no network, and offers to look again or to connect. */
+    Dialog network_dialog;
+    /** Asks before quitting while a server runs. */
+    Dialog quit_dialog;
 
     TextTexture ftp_title;
     TextTexture ftp_subtitle;
     TextTexture ftp_description;
     TransfersLine ftp_lines[TRANSFERS_FTP_LINE_COUNT];
+
+    MtpPage mtp_page;
+    /** Options of the MTP server, opened with X on its card. */
+    Dialog mtp_options_dialog;
+    TextTexture mtp_title;
+    TextTexture mtp_subtitle;
+    TextTexture mtp_description;
+    TransfersLine mtp_lines[TRANSFERS_MTP_LINE_COUNT];
 
     bool is_hekate_available;
     /** Version of Hekate read from its payload, empty when unknown. */
@@ -128,6 +144,14 @@ TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, floa
  * @return true while a dialog is open.
  */
 bool transfers_tab_is_modal(const TransfersTab *tab);
+
+/**
+ * @brief Asks before quitting while a server runs, as quitting stops it.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @return true when the tab asks: the application quits once confirmed, through the actions of the tab.
+ */
+bool transfers_tab_confirm_quit(TransfersTab *tab, TabContext *context);
 
 /**
  * @brief Gets the buttons of the tab.

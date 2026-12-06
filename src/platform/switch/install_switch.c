@@ -238,13 +238,20 @@ bool platform_install_read_meta(PlatformInstall *install, const uint8_t *content
     return is_read;
 }
 
-bool platform_install_read_name(uint64_t application_id, char *name) {
-    // The control data of a recorded game comes from ns, which decrypts it with the ticket already imported
+bool platform_install_read_name(uint64_t application_id, char *name, char *version) {
+    // The control data of a recorded game comes from ns, which decrypts it with the ticket already imported.
+    // ns is opened here as well: the album asks for names outside of an installation
     NsApplicationControlData *data = malloc(sizeof(NsApplicationControlData));
     if (data == NULL) return false;
 
+    if (R_FAILED(nsInitialize())) {
+        free(data);
+        return false;
+    }
+
     u64 size = 0;
     Result result = nsGetApplicationControlData(NsApplicationControlSource_Storage, application_id, data, sizeof(*data), &size);
+    nsExit();
     bool is_read = R_SUCCEEDED(result) && size >= sizeof(NacpStruct);
     if (!is_read) LOG_WARN("Install: cannot read the name of %016lX (0x%X)", application_id, result);
 
@@ -259,6 +266,11 @@ bool platform_install_read_name(uint64_t application_id, char *name) {
         snprintf(name, PLATFORM_TITLE_NAME_LENGTH, "%.*s", (int)sizeof(data->nacp.lang[index].name) - 1, data->nacp.lang[index].name);
         is_found = true;
     }
+
+    int version_length = (int)sizeof(data->nacp.display_version) < PLATFORM_TITLE_VERSION_LENGTH - 1
+        ? (int)sizeof(data->nacp.display_version)
+        : PLATFORM_TITLE_VERSION_LENGTH - 1;
+    if (is_read) snprintf(version, PLATFORM_TITLE_VERSION_LENGTH, "%.*s", version_length, data->nacp.display_version);
 
     free(data);
     return is_found;

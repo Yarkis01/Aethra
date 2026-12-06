@@ -368,6 +368,48 @@ bool platform_set_concatenation_file(const char *path) {
     return R_SUCCEEDED(result);
 }
 
+/**
+ * @brief Reads the size and free space of a storage where games are installed.
+ * @param storage Storage.
+ * @param total Receives the size, in bytes.
+ * @param free_space Receives the free space, in bytes.
+ * @return false when they cannot be read.
+ */
+static bool read_storage_space(NcmStorageId storage, uint64_t *total, uint64_t *free_space) {
+    *total = 0;
+    *free_space = 0;
+    if (R_FAILED(nsInitialize())) return false;
+
+    s64 total_size = 0;
+    s64 free_size = 0;
+    bool is_read = R_SUCCEEDED(nsGetTotalSpaceSize(storage, &total_size)) && R_SUCCEEDED(nsGetFreeSpaceSize(storage, &free_size));
+    nsExit();
+
+    if (is_read) {
+        *total = (uint64_t)total_size;
+        *free_space = (uint64_t)free_size;
+    }
+
+    return is_read;
+}
+
+bool platform_read_sd_space(uint64_t *total, uint64_t *free_space) {
+    return read_storage_space(NcmStorageId_SdCard, total, free_space);
+}
+
+bool platform_read_console_space(uint64_t *total, uint64_t *free_space) {
+    return read_storage_space(NcmStorageId_BuiltInUser, total, free_space);
+}
+
+bool platform_open_wifi_settings(void) {
+    // The library applet of the system that searches the networks and connects to one
+    LibAppletArgs args;
+    libappletArgsCreate(&args, 0);
+    Result result = libappletLaunch(AppletId_LibraryAppletNetConnect, &args, NULL, 0, NULL, 0, NULL);
+    if (R_FAILED(result)) LOG_ERROR("Network: cannot open the Wi-Fi settings (0x%X)", result);
+    return R_SUCCEEDED(result);
+}
+
 void platform_read_network(SystemInfo *info) {
     info->is_internet_connected = false;
     info->wifi_bars = 0;

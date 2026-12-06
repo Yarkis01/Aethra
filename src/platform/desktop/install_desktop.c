@@ -114,9 +114,10 @@ bool platform_install_read_meta(PlatformInstall *install, const uint8_t *content
     return true;
 }
 
-bool platform_install_read_name(uint64_t application_id, char *name) {
+bool platform_install_read_name(uint64_t application_id, char *name, char *version) {
     (void)application_id;
     (void)name;
+    (void)version;
     return false;
 }
 

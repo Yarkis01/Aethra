@@ -8,6 +8,9 @@
 /** Longest name of a title read from its control data, terminator included. */
 #define PLATFORM_TITLE_NAME_LENGTH 0x200
 
+/** Longest version shown of a title, such as "1.1.3", terminator included. */
+#define PLATFORM_TITLE_VERSION_LENGTH 0x11
+
 /**
  * @brief Where titles are installed.
  */
@@ -99,12 +102,14 @@ void platform_install_content_delete(PlatformInstall *install, const uint8_t *co
 bool platform_install_read_meta(PlatformInstall *install, const uint8_t *content_id, uint8_t **data, size_t *size);
 
 /**
- * @brief Reads the name of an application once recorded, in the language of the console when the game has it.
+ * @brief Reads the name of an application once recorded, in the language of the console when the game has it, and
+ * the version it shows, which is the one of its newest update.
  * @param application_id Application.
  * @param name Buffer of PLATFORM_TITLE_NAME_LENGTH bytes.
- * @return false when it cannot be read.
+ * @param version Buffer of PLATFORM_TITLE_VERSION_LENGTH bytes, empty when the game shows none.
+ * @return false when they cannot be read.
  */
-bool platform_install_read_name(uint64_t application_id, char *name);
+bool platform_install_read_name(uint64_t application_id, char *name, char *version);
 
 /**
  * @brief Imports a ticket and its certificate, which hold the key of the contents of a title.

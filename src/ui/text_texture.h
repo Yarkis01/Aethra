@@ -27,6 +27,17 @@ typedef struct {
  */
 bool text_texture_set(TextTexture *text_texture, SDL_Renderer *renderer, TTF_Font *font, const char *text, int wrap_width);
 
+/**
+ * @brief Renders a text wrapped at a width, each line centered, replacing the previous one.
+ * @param text_texture Text texture to fill.
+ * @param renderer Renderer owning the texture.
+ * @param font Font to render with.
+ * @param text UTF-8 text to render.
+ * @param wrap_width Maximum width before wrapping to a new line.
+ * @return true on success, false otherwise.
+ */
+bool text_texture_set_centered(TextTexture *text_texture, SDL_Renderer *renderer, TTF_Font *font, const char *text, int wrap_width);
+
 /** Mark added at the end of a text that had to be cut. */
 #define TEXT_TEXTURE_ELLIPSIS "…"
 

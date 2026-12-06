@@ -30,6 +30,15 @@ typedef enum {
 } InstallError;
 
 /**
+ * @brief Kinds of titles a package records, as bits.
+ */
+typedef enum {
+    INSTALL_KIND_GAME = 1 << 0,
+    INSTALL_KIND_UPDATE = 1 << 1,
+    INSTALL_KIND_DLC = 1 << 2
+} InstallKind;
+
+/**
  * @brief Installation of one package, fed with its bytes in order, from wherever they come.
  */
 typedef struct Installer Installer;
@@ -79,6 +88,20 @@ void installer_get_progress(const Installer *installer, uint64_t *done, uint64_t
  * @return The name, empty when unknown.
  */
 const char *installer_get_name(const Installer *installer);
+
+/**
+ * @brief Gets the kinds of titles recorded: a package may hold a game with its update, for instance.
+ * @param installer Installation.
+ * @return Bit mask of InstallKind, 0 before a title is recorded.
+ */
+unsigned int installer_get_kinds(const Installer *installer);
+
+/**
+ * @brief Gets the version shown of the update recorded, such as "1.1.3".
+ * @param installer Installation.
+ * @return The version, empty when the package holds no update or the game shows none.
+ */
+const char *installer_get_version(const Installer *installer);
 
 /**
  * @brief Gets why the installation failed.

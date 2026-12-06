@@ -40,6 +40,22 @@ bool platform_set_concatenation_file(const char *path) {
     return false;
 }
 
+bool platform_read_sd_space(uint64_t *total, uint64_t *free_space) {
+    *total = 512 * GIGABYTE;
+    *free_space = 100 * GIGABYTE;
+    return true;
+}
+
+bool platform_read_console_space(uint64_t *total, uint64_t *free_space) {
+    *total = 57 * GIGABYTE;
+    *free_space = 39 * GIGABYTE;
+    return true;
+}
+
+bool platform_open_wifi_settings(void) {
+    return false;
+}
+
 void platform_read_network(SystemInfo *info) {
     bool is_connected = getenv("AETHRA_NO_WIFI") == NULL;
     info->is_internet_connected = is_connected;

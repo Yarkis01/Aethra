@@ -5,6 +5,7 @@
 
 #include <SDL.h>
 
+#include "features/transfers/install_texts.h"
 #include "platform/network.h"
 #include "platform/platform.h"
 #include "shared/format.h"
@@ -61,6 +62,10 @@
 #define ROW_DETAIL_FONT_SIZE 14
 #define ROW_LINE_GAP 5
 #define ROW_BAR_HEIGHT 6
+#define PILL_FONT_SIZE 13
+#define PILL_PADDING_X 8
+#define PILL_HEIGHT 22
+#define PILL_GAP 10
 #define ROW_TEXT_WIDTH (ACTIVITY_CARD_WIDTH - CARD_PADDING * 2 - ROW_PADDING_X * 2 - ROW_ICON_SIZE - ROW_ICON_GAP)
 
 #define INFO_FONT_SIZE 15
@@ -130,18 +135,6 @@ static void format_ago(uint32_t end_ticks, char *out, size_t length) {
     else snprintf(out, length, i18n_get(STR_FTP_HOURS_AGO_FORMAT), seconds / SECONDS_PER_HOUR);
 }
 
-/** Texts telling why an installation failed, indexed by InstallError. */
-static const StringId INSTALL_ERROR_TEXTS[] = {
-    [INSTALL_ERROR_NONE] = STR_INSTALL_ERROR_PACKAGE,
-    [INSTALL_ERROR_PACKAGE] = STR_INSTALL_ERROR_PACKAGE,
-    [INSTALL_ERROR_COMPRESSED] = STR_INSTALL_ERROR_COMPRESSED,
-    [INSTALL_ERROR_WRITE] = STR_INSTALL_ERROR_WRITE,
-    [INSTALL_ERROR_CORRUPT] = STR_INSTALL_ERROR_CORRUPT,
-    [INSTALL_ERROR_META] = STR_INSTALL_ERROR_META,
-    [INSTALL_ERROR_TICKET] = STR_INSTALL_ERROR_TICKET,
-    [INSTALL_ERROR_RECORD] = STR_INSTALL_ERROR_RECORD,
-};
-
 /**
  * @brief Gets the progress shown by the bar of a transfer running: the contents installed, or the bytes sent.
  * @param activity Transfer.
@@ -200,7 +193,7 @@ static void format_state(const FtpActivity *activity, char *out, size_t length) 
  */
 static void format_install_detail(const FtpActivity *activity, char *out, size_t length) {
     if (activity->state == FTP_TRANSFER_FAILED) {
-        snprintf(out, length, "%s", i18n_get(INSTALL_ERROR_TEXTS[activity->install_error]));
+        snprintf(out, length, "%s", i18n_get(install_get_error_text(activity->install_error)));
         return;
     }
 
@@ -267,7 +260,13 @@ static void render_status_texts(FtpPage *page, Skin *skin) {
         format_state(activity, text, sizeof(text));
         text_texture_set(&row->state, renderer, skin_get_font(skin, ROW_STATE_FONT_SIZE, is_running), text, 0);
 
-        int name_width = ROW_TEXT_WIDTH - (int)row->state.width - ROW_STATE_GAP;
+        install_format_kinds(activity->install_kinds, activity->install_version, text, sizeof(text));
+        text_texture_destroy(&row->pill);
+        if (text[0] != '\0') text_texture_set(&row->pill, renderer, skin_get_font(skin, PILL_FONT_SIZE, true), text, 0);
+
+        // The name leaves room for the pill and the state, on the same line
+        int pill_width = row->pill.texture != NULL ? (int)row->pill.width + PILL_PADDING_X * 2 + PILL_GAP : 0;
+        int name_width = ROW_TEXT_WIDTH - (int)row->state.width - ROW_STATE_GAP - pill_width;
         // An installation shows the name of its title once it is known
         const char *name = activity->title[0] != '\0' ? activity->title : activity->name;
         text_texture_set_fitted(&row->name, renderer, skin_get_font(skin, ROW_NAME_FONT_SIZE, true), name, name_width);
@@ -346,8 +345,9 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     // The signal explains much of the speed over Wi-Fi
     LOG_INFO("FTP: Wi-Fi signal %d of 3", network->wifi_bars);
 
-    // A transfer must not stop because the console fell asleep
+    // A transfer must not stop because the console fell asleep, nor because the HOME menu is shown
     platform_set_keep_awake(true);
+    platform_set_background_running(true);
     page->is_open = true;
     // On the standard port the client needs no port at all
     if (settings->ftp_port == FTP_STANDARD_PORT) snprintf(page->address, sizeof(page->address), "ftp://%s", network->ip_address);
@@ -368,6 +368,7 @@ void ftp_page_close(FtpPage *page) {
     page->server = NULL;
     platform_network_exit();
     platform_set_keep_awake(false);
+    platform_set_background_running(false);
     page->is_open = false;
 
     dialog_close(&page->stop_dialog);
@@ -384,6 +385,7 @@ void ftp_page_close(FtpPage *page) {
 
     for (int index = 0; index < FTP_MAX_ACTIVITIES; index++) {
         text_texture_destroy(&page->rows[index].name);
+        text_texture_destroy(&page->rows[index].pill);
         text_texture_destroy(&page->rows[index].state);
         text_texture_destroy(&page->rows[index].detail);
     }
@@ -561,6 +563,14 @@ static void draw_row(const FtpPage *page, Skin *skin, const Theme *theme, int in
     if (activity->state == FTP_TRANSFER_FAILED) state_color = theme->colors.warning;
     if (activity->is_install && activity->state == FTP_TRANSFER_DONE) state_color = theme->colors.success;
     draw_text(skin->renderer, &row->name, x, y, theme->colors.text_primary);
+    if (row->pill.texture != NULL) {
+        float pill_x = x + row->name.width + PILL_GAP;
+        float pill_y = y + (row->name.height - PILL_HEIGHT) / 2.0f;
+        SDL_FRect pill = { pill_x, pill_y, row->pill.width + PILL_PADDING_X * 2, PILL_HEIGHT };
+        draw_rounded_rect(skin, pill, PILL_HEIGHT / 2, theme->colors.accent_soft);
+        draw_text(skin->renderer, &row->pill, pill_x + PILL_PADDING_X, pill_y + (PILL_HEIGHT - row->pill.height) / 2.0f, theme->colors.accent);
+    }
+
     draw_text(skin->renderer, &row->state, right - row->state.width, y + (row->name.height - row->state.height) / 2.0f, state_color);
     y += row->name.height + ROW_LINE_GAP;
 

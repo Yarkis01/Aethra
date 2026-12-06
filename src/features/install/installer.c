@@ -6,6 +6,8 @@
 #include <string.h>
 #include <strings.h>
 
+#include <SDL.h>
+
 #include "features/install/content_meta.h"
 #include "shared/logger.h"
 #include "shared/sha256.h"
@@ -76,6 +78,13 @@ struct Installer {
     int ticket_count;
     uint64_t done;
     char name[PLATFORM_TITLE_NAME_LENGTH];
+    /** InstallKind of the titles recorded. */
+    unsigned int kinds;
+    /** Version shown of the update recorded, empty when none. */
+    char version[PLATFORM_TITLE_VERSION_LENGTH];
+    /** Time spent writing the contents and hashing them, in performance counter ticks, for the log. */
+    Uint64 write_ticks;
+    Uint64 hash_ticks;
 };
 
 /**
@@ -200,9 +209,13 @@ static bool on_file_begin(void *context, const char *name, uint64_t size) {
 static bool on_file_data(void *context, const uint8_t *data, size_t size) {
     Installer *installer = context;
     if (installer->kind == FILE_KIND_CONTENT) {
+        Uint64 start = SDL_GetPerformanceCounter();
         if (!platform_install_content_write(installer->platform, installer->written, data, size)) return fail(installer, INSTALL_ERROR_WRITE);
 
+        Uint64 written = SDL_GetPerformanceCounter();
         sha256_update(&installer->hasher, data, size);
+        installer->write_ticks += written - start;
+        installer->hash_ticks += SDL_GetPerformanceCounter() - written;
         installer->written += size;
         installer->done += size;
         return true;
@@ -302,14 +315,22 @@ static bool check_contents(Installer *installer, const ContentMeta *meta) {
 }
 
 /**
- * @brief Reads the name of the game a title belongs to, once recorded: an update or a DLC shows its game.
+ * @brief Reads the name of the game a title belongs to, once recorded: an update or a DLC shows its game. An update
+ * also gives the version it brings, which the game now shows.
  * @param installer Installation.
  * @param meta What the title is made of.
  */
 static void read_title_name(Installer *installer, const ContentMeta *meta) {
-    if (installer->name[0] != '\0') return;
+    bool is_update = meta->type == CONTENT_META_PATCH;
+    installer->kinds |= is_update ? INSTALL_KIND_UPDATE : meta->type == CONTENT_META_ADD_ON ? INSTALL_KIND_DLC : INSTALL_KIND_GAME;
+    if (installer->name[0] != '\0' && !is_update) return;
 
-    if (!platform_install_read_name(meta->application_id, installer->name)) installer->name[0] = '\0';
+    char name[PLATFORM_TITLE_NAME_LENGTH] = "";
+    char version[PLATFORM_TITLE_VERSION_LENGTH] = "";
+    if (!platform_install_read_name(meta->application_id, name, version)) return;
+
+    if (installer->name[0] == '\0') snprintf(installer->name, sizeof(installer->name), "%s", name);
+    if (is_update) snprintf(installer->version, sizeof(installer->version), "%s", version);
 }
 
 /**
@@ -394,7 +415,16 @@ bool installer_feed(Installer *installer, const uint8_t *data, size_t size) {
 bool installer_finish(Installer *installer) {
     if (installer->error == INSTALL_ERROR_NONE && !package_reader_is_complete(&installer->reader)) fail(installer, INSTALL_ERROR_PACKAGE);
 
+    // Where the time went, to see what limits the speed
+    double frequency = (double)SDL_GetPerformanceFrequency();
+    LOG_INFO(
+        "Install: %.1f s writing the contents, %.1f s checking them",
+        (double)installer->write_ticks / frequency,
+        (double)installer->hash_ticks / frequency
+    );
+
     // The tickets first: a title recorded without its key could not start
+    Uint64 record_start = SDL_GetPerformanceCounter();
     bool is_installed = installer->error == INSTALL_ERROR_NONE && import_tickets(installer);
     int title_count = 0;
     for (int index = 0; index < installer->content_count && is_installed; index++) {
@@ -406,6 +436,7 @@ bool installer_finish(Installer *installer) {
 
     if (is_installed && title_count == 0) is_installed = fail(installer, INSTALL_ERROR_META);
     if (!is_installed) undo(installer);
+    LOG_INFO("Install: %.1f s recording", (double)(SDL_GetPerformanceCounter() - record_start) / frequency);
 
     installer->is_finished = true;
     return is_installed;
@@ -432,6 +463,14 @@ void installer_get_progress(const Installer *installer, uint64_t *done, uint64_t
 
 const char *installer_get_name(const Installer *installer) {
     return installer->name;
+}
+
+unsigned int installer_get_kinds(const Installer *installer) {
+    return installer->kinds;
+}
+
+const char *installer_get_version(const Installer *installer) {
+    return installer->version;
 }
 
 InstallError installer_get_error(const Installer *installer) {

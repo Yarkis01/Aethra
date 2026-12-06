@@ -33,7 +33,9 @@ typedef enum {
     /** An on and off switch, showing is_on. */
     DIALOG_CONTROL_SWITCH,
     /** A field showing value, typed with the keyboard of the console. */
-    DIALOG_CONTROL_FIELD
+    DIALOG_CONTROL_FIELD,
+    /** A field showing value, picked among a few with A. */
+    DIALOG_CONTROL_CHOICE
 } DialogControl;
 
 /**
@@ -88,6 +90,9 @@ typedef struct {
     /** Shows a Y hint with this label, between A and B, when is_quick_shown is set. */
     StringId quick_label;
     bool is_quick_shown;
+    /** Alert layout: alert_icon in a circle above the title, the title and message centered, the choices too. */
+    bool is_alert;
+    IconId alert_icon;
 } DialogContent;
 
 /**

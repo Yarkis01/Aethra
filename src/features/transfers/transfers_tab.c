@@ -14,9 +14,6 @@
 #define SECTION_HEIGHT 448
 #define COLUMN_COUNT 3
 #define CARD_WIDTH ((LAYOUT_CONTENT_WIDTH - LAYOUT_PANEL_GAP * (COLUMN_COUNT - 1)) / COLUMN_COUNT)
-/** Column of the FTP card: MTP will take the one on its left. */
-#define FTP_CARD_COLUMN 1
-#define UMS_CARD_COLUMN 2
 #define CARD_PADDING 24
 #define CARD_GAP 16
 #define TEXT_WIDTH (CARD_WIDTH - CARD_PADDING * 2)
@@ -47,9 +44,12 @@
 #define LINE_PADDING 8
 
 #define DIALOG_WIDTH 520
+#define ALERT_WIDTH 480
 #define OPTIONS_DIALOG_WIDTH 560
 #define UNKNOWN_TEXT "—"
 #define SD_CARD_NAME "microSD"
+/** Packages the install drive of MTP takes. */
+#define INSTALLED_FORMATS "NSP, XCI"
 #define TEXT_LENGTH 128
 
 /** How often the network is read again while the tab is shown, in seconds: the console may join another one. */
@@ -68,12 +68,39 @@ typedef enum {
 } UmsLine;
 
 /**
+ * @brief Lines of the MTP card.
+ */
+typedef enum {
+    MTP_LINE_DRIVES,
+    MTP_LINE_FORMATS
+} MtpLine;
+
+/**
+ * @brief Choices of the MTP options, in their order in the dialog.
+ */
+typedef enum {
+    MTP_OPTION_INSTALL,
+    MTP_OPTION_TARGET,
+    MTP_OPTION_ALBUM,
+    MTP_OPTION_COUNT
+} MtpOption;
+
+/**
  * @brief Lines of the FTP card.
  */
 typedef enum {
     FTP_LINE_ADDRESS,
     FTP_LINE_USER
 } FtpLine;
+
+/**
+ * @brief Choices of the dialog telling that the console has no network.
+ */
+typedef enum {
+    NETWORK_CHOICE_RETRY,
+    NETWORK_CHOICE_SETTINGS,
+    NETWORK_CHOICE_COUNT
+} NetworkChoice;
 
 /**
  * @brief Choices of the FTP options, in their order in the dialog.
@@ -92,8 +119,8 @@ typedef enum {
  * @return The rectangle.
  */
 static SDL_FRect get_card_rect(TransfersCard card) {
-    int column = card == TRANSFERS_CARD_FTP ? FTP_CARD_COLUMN : UMS_CARD_COLUMN;
-    float x = LAYOUT_SCREEN_MARGIN + (CARD_WIDTH + LAYOUT_PANEL_GAP) * column;
+    // The cards follow their order, one per column
+    float x = LAYOUT_SCREEN_MARGIN + (CARD_WIDTH + LAYOUT_PANEL_GAP) * (int)card;
     return (SDL_FRect){ x, LAYOUT_CONTENT_TOP, CARD_WIDTH, SECTION_HEIGHT };
 }
 
@@ -144,6 +171,26 @@ static void render_ftp_card_texts(TransfersTab *tab, TabContext *context) {
 }
 
 /**
+ * @brief Renders the texts of the MTP card that follow the settings: the drives shown and the formats installed.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void render_mtp_card_texts(TransfersTab *tab, TabContext *context) {
+    Skin *skin = context->skin;
+    bool is_install_enabled = context->settings->is_mtp_install_enabled;
+    StringId description = is_install_enabled ? STR_TRANSFERS_MTP_DESCRIPTION : STR_TRANSFERS_MTP_DESCRIPTION_NO_INSTALL;
+    text_texture_set(&tab->mtp_description, skin->renderer, skin_get_font(skin, DESCRIPTION_FONT_SIZE, false), i18n_get(description), TEXT_WIDTH);
+
+    char drives[TEXT_LENGTH];
+    int length = snprintf(drives, sizeof(drives), "%s", SD_CARD_NAME);
+    if (is_install_enabled) length += snprintf(drives + length, sizeof(drives) - (size_t)length, ", %s", i18n_get(STR_MTP_INSTALL_DRIVE_SHORT));
+    if (context->settings->is_mtp_album_shown) snprintf(drives + length, sizeof(drives) - (size_t)length, ", %s", i18n_get(STR_MTP_ALBUM_DRIVE));
+    set_line(&tab->mtp_lines[MTP_LINE_DRIVES], skin, i18n_get(STR_TRANSFERS_MTP_DRIVES), drives);
+    const char *formats = is_install_enabled ? INSTALLED_FORMATS : i18n_get(STR_MTP_INSTALL_OFF);
+    set_line(&tab->mtp_lines[MTP_LINE_FORMATS], skin, i18n_get(STR_TRANSFERS_MTP_FORMATS), formats);
+}
+
+/**
  * @brief Reads the network again and renders what depends on it.
  * @param tab Tab.
  * @param context Shared resources and settings.
@@ -176,6 +223,28 @@ static void open_message_dialog(TransfersTab *tab, TabContext *context, StringId
 }
 
 /**
+ * @brief Opens the alert telling that the console has no network, which offers to look again or to connect.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void open_network_dialog(TransfersTab *tab, TabContext *context) {
+    DialogContent content = {
+        .title = STR_FTP_NO_NETWORK_TITLE,
+        .message = STR_FTP_NO_NETWORK_MESSAGE,
+        .item_count = NETWORK_CHOICE_COUNT,
+        .confirm_label = STR_DIALOG_CONFIRM,
+        .cancel_label = STR_HINT_CLOSE,
+        .width = ALERT_WIDTH,
+        .is_alert = true,
+        .alert_icon = ICON_WIFI_OFF,
+    };
+    content.items[NETWORK_CHOICE_RETRY] = (DialogItem){ .icon = ICON_RESTART, .title = STR_NETWORK_RETRY, .subtitle = DIALOG_NO_TEXT, .is_enabled = true };
+    content.items[NETWORK_CHOICE_SETTINGS] = (DialogItem){ .icon = ICON_WIFI, .title = STR_NETWORK_SETTINGS, .subtitle = DIALOG_NO_TEXT, .is_enabled = true };
+    sound_play(SOUND_EFFECT_ERROR);
+    dialog_open(&tab->network_dialog, context->skin, &content, NETWORK_CHOICE_RETRY);
+}
+
+/**
  * @brief Starts the FTP server and opens its page, or tells why it cannot.
  * @param tab Tab.
  * @param context Shared resources and settings.
@@ -183,7 +252,7 @@ static void open_message_dialog(TransfersTab *tab, TabContext *context, StringId
 static void start_ftp(TransfersTab *tab, TabContext *context) {
     refresh_network(tab, context);
     if (!is_network_ready(tab)) {
-        open_message_dialog(tab, context, STR_FTP_NO_NETWORK_TITLE, i18n_get(STR_FTP_NO_NETWORK_MESSAGE));
+        open_network_dialog(tab, context);
         return;
     }
 
@@ -195,6 +264,100 @@ static void start_ftp(TransfersTab *tab, TabContext *context) {
     }
 
     sound_play(SOUND_EFFECT_CONFIRM);
+}
+
+/**
+ * @brief Starts the MTP server and opens its page, or tells why it cannot.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void start_mtp(TransfersTab *tab, TabContext *context) {
+    if (!mtp_page_open(&tab->mtp_page, context)) {
+        open_message_dialog(tab, context, STR_MTP_START_FAILED_TITLE, i18n_get(STR_MTP_START_FAILED_MESSAGE));
+        return;
+    }
+
+    sound_play(SOUND_EFFECT_CONFIRM);
+}
+
+/**
+ * @brief Opens the options of the MTP server.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @param focused_option Choice focused first.
+ */
+static void open_mtp_options(TransfersTab *tab, TabContext *context, MtpOption focused_option) {
+    const Settings *settings = context->settings;
+    DialogContent content = {
+        .title = STR_MTP_OPTIONS_TITLE,
+        .message = DIALOG_NO_TEXT,
+        .item_count = MTP_OPTION_COUNT,
+        .confirm_label = STR_HINT_EDIT,
+        .cancel_label = STR_HINT_CLOSE,
+        .width = OPTIONS_DIALOG_WIDTH,
+    };
+
+    content.items[MTP_OPTION_INSTALL] = (DialogItem){
+        .icon = DIALOG_NO_ICON,
+        .title = STR_MTP_OPTION_INSTALL,
+        .subtitle = STR_MTP_OPTION_INSTALL_HINT,
+        .is_enabled = true,
+        .control = DIALOG_CONTROL_SWITCH,
+        .is_on = settings->is_mtp_install_enabled,
+    };
+
+    // Where the games go only matters while they are installed
+    content.items[MTP_OPTION_TARGET] = (DialogItem){
+        .icon = DIALOG_NO_ICON,
+        .title = STR_MTP_OPTION_TARGET,
+        .subtitle = DIALOG_NO_TEXT,
+        .is_enabled = settings->is_mtp_install_enabled,
+        .control = DIALOG_CONTROL_CHOICE,
+    };
+    StringId target = settings->mtp_install_target == SETTINGS_INSTALL_CONSOLE ? STR_MTP_TARGET_CONSOLE : STR_MTP_TARGET_SD;
+    snprintf(content.items[MTP_OPTION_TARGET].value, sizeof(content.items[MTP_OPTION_TARGET].value), "%s", i18n_get(target));
+
+    content.items[MTP_OPTION_ALBUM] = (DialogItem){
+        .icon = DIALOG_NO_ICON,
+        .title = STR_MTP_OPTION_ALBUM,
+        .subtitle = STR_MTP_OPTION_ALBUM_HINT,
+        .is_enabled = true,
+        .control = DIALOG_CONTROL_SWITCH,
+        .is_on = settings->is_mtp_album_shown,
+    };
+
+    dialog_open(&tab->mtp_options_dialog, context->skin, &content, focused_option);
+}
+
+/**
+ * @brief Changes the chosen option, then shows the options again with the new values.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @param result What the user did with the options.
+ */
+static void handle_mtp_options_result(TransfersTab *tab, TabContext *context, DialogResult result) {
+    if (result == DIALOG_RESULT_NONE) return;
+
+    MtpOption option = (MtpOption)dialog_get_focused(&tab->mtp_options_dialog);
+    dialog_close(&tab->mtp_options_dialog);
+    if (result != DIALOG_RESULT_CONFIRMED) return;
+
+    Settings *settings = context->settings;
+    if (option == MTP_OPTION_INSTALL) {
+        settings->is_mtp_install_enabled = !settings->is_mtp_install_enabled;
+        sound_play(settings->is_mtp_install_enabled ? SOUND_EFFECT_TOGGLE_ON : SOUND_EFFECT_TOGGLE_OFF);
+    } else if (option == MTP_OPTION_ALBUM) {
+        settings->is_mtp_album_shown = !settings->is_mtp_album_shown;
+        sound_play(settings->is_mtp_album_shown ? SOUND_EFFECT_TOGGLE_ON : SOUND_EFFECT_TOGGLE_OFF);
+    } else {
+        // Two places only: A goes to the other one
+        bool is_console = settings->mtp_install_target == SETTINGS_INSTALL_CONSOLE;
+        settings->mtp_install_target = is_console ? SETTINGS_INSTALL_SD_CARD : SETTINGS_INSTALL_CONSOLE;
+        sound_play(SOUND_EFFECT_CONFIRM);
+    }
+
+    render_mtp_card_texts(tab, context);
+    open_mtp_options(tab, context, option);
 }
 
 /**
@@ -336,6 +499,24 @@ static void handle_ftp_options_result(TransfersTab *tab, TabContext *context, Di
 }
 
 /**
+ * @brief Looks for the network again, or opens the Wi-Fi settings of the console then looks again: FTP starts once
+ * the console is connected.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @param result What the user did with the alert.
+ */
+static void handle_network_result(TransfersTab *tab, TabContext *context, DialogResult result) {
+    if (result == DIALOG_RESULT_NONE) return;
+
+    NetworkChoice choice = (NetworkChoice)dialog_get_focused(&tab->network_dialog);
+    dialog_close(&tab->network_dialog);
+    if (result != DIALOG_RESULT_CONFIRMED) return;
+
+    if (choice == NETWORK_CHOICE_SETTINGS && !platform_open_wifi_settings()) sound_play(SOUND_EFFECT_ERROR);
+    start_ftp(tab, context);
+}
+
+/**
  * @brief Opens the confirmation of the restart into UMS.
  * @param tab Tab.
  * @param context Shared resources and settings.
@@ -373,13 +554,30 @@ static TabRequest handle_ums_result(TransfersTab *tab, DialogResult result) {
 }
 
 /**
- * @brief Runs what a card offers: FTP starts its server, UMS asks to restart.
+ * @brief Quits once confirmed: the servers stop with the tab.
+ * @param tab Tab.
+ * @param result What the user did with the confirmation.
+ * @return What the application must do next.
+ */
+static TabRequest handle_quit_result(TransfersTab *tab, DialogResult result) {
+    if (result == DIALOG_RESULT_NONE) return TAB_REQUEST_NONE;
+
+    dialog_close(&tab->quit_dialog);
+    if (result != DIALOG_RESULT_CONFIRMED) return TAB_REQUEST_NONE;
+
+    LOG_INFO("Quit while a server runs, confirmed");
+    return TAB_REQUEST_QUIT;
+}
+
+/**
+ * @brief Runs what a card offers: MTP starts or stops, FTP starts its server, UMS asks to restart.
  * @param tab Tab.
  * @param context Shared resources and settings.
  * @param card Card.
  */
 static void activate_card(TransfersTab *tab, TabContext *context, TransfersCard card) {
-    if (card == TRANSFERS_CARD_FTP) start_ftp(tab, context);
+    if (card == TRANSFERS_CARD_MTP) start_mtp(tab, context);
+    else if (card == TRANSFERS_CARD_FTP) start_ftp(tab, context);
     else if (tab->is_hekate_available) open_ums_dialog(tab, context);
 }
 
@@ -504,6 +702,22 @@ static void draw_missing_box(const TransfersTab *tab, Skin *skin, const Theme *t
 }
 
 /**
+ * @brief Draws the MTP card: its state, description and lines.
+ * @param tab Tab.
+ * @param skin Skin providing the shapes.
+ * @param theme Theme providing the colors.
+ */
+static void draw_mtp_card(const TransfersTab *tab, Skin *skin, const Theme *theme) {
+    SDL_FRect card = get_card_rect(TRANSFERS_CARD_MTP);
+    bool is_focused = tab->focused_card == TRANSFERS_CARD_MTP;
+    draw_card_frame(skin, theme, card, ICON_USB, true, is_focused);
+
+    float y = draw_card_heading(skin, theme, card, &tab->mtp_title, &tab->mtp_subtitle);
+    draw_text(skin->renderer, &tab->mtp_description, card.x + CARD_PADDING, y, theme->colors.text_secondary);
+    draw_card_lines(skin, theme, card, tab->mtp_lines, TRANSFERS_MTP_LINE_COUNT, -1);
+}
+
+/**
  * @brief Draws the FTP card: its network, description and lines.
  * @param tab Tab.
  * @param skin Skin providing the shapes.
@@ -568,16 +782,26 @@ void transfers_tab_init(TransfersTab *tab, TabContext *context) {
 }
 
 void transfers_tab_destroy(TransfersTab *tab) {
+    mtp_page_close(&tab->mtp_page);
     ftp_page_close(&tab->ftp_page);
+    dialog_close(&tab->network_dialog);
+    dialog_close(&tab->quit_dialog);
     dialog_close(&tab->ums_dialog);
+    dialog_close(&tab->mtp_options_dialog);
     dialog_close(&tab->ftp_options_dialog);
     dialog_close(&tab->message_dialog);
 
     TextTexture *texts[] = {
-        &tab->ftp_title, &tab->ftp_subtitle, &tab->ftp_description, &tab->ums_title, &tab->ums_subtitle,
+        &tab->mtp_title, &tab->mtp_subtitle, &tab->mtp_description, &tab->ftp_title, &tab->ftp_subtitle,
+        &tab->ftp_description, &tab->ums_title, &tab->ums_subtitle,
         &tab->ums_description, &tab->ums_closes, &tab->missing_title, &tab->missing_message,
     };
     for (size_t index = 0; index < sizeof(texts) / sizeof(texts[0]); index++) text_texture_destroy(texts[index]);
+
+    for (int index = 0; index < TRANSFERS_MTP_LINE_COUNT; index++) {
+        text_texture_destroy(&tab->mtp_lines[index].label);
+        text_texture_destroy(&tab->mtp_lines[index].value);
+    }
 
     for (int index = 0; index < TRANSFERS_FTP_LINE_COUNT; index++) {
         text_texture_destroy(&tab->ftp_lines[index].label);
@@ -596,6 +820,10 @@ void transfers_tab_refresh_texts(TransfersTab *tab, TabContext *context) {
     TTF_Font *title_font = skin_get_font(skin, TITLE_FONT_SIZE, true);
     TTF_Font *subtitle_font = skin_get_font(skin, SUBTITLE_FONT_SIZE, false);
     TTF_Font *description_font = skin_get_font(skin, DESCRIPTION_FONT_SIZE, false);
+
+    text_texture_set(&tab->mtp_title, renderer, title_font, i18n_get(STR_TRANSFERS_MTP_TITLE), 0);
+    text_texture_set(&tab->mtp_subtitle, renderer, subtitle_font, i18n_get(STR_TRANSFERS_MTP_VIA), 0);
+    render_mtp_card_texts(tab, context);
 
     text_texture_set(&tab->ftp_title, renderer, title_font, i18n_get(STR_TRANSFERS_FTP_TITLE), 0);
     text_texture_set(&tab->ftp_description, renderer, description_font, i18n_get(STR_TRANSFERS_FTP_DESCRIPTION), TEXT_WIDTH);
@@ -619,24 +847,36 @@ void transfers_tab_refresh_texts(TransfersTab *tab, TabContext *context) {
     set_line(&tab->ums_lines[UMS_LINE_HEKATE], skin, i18n_get(STR_SYSTEM_HEKATE), hekate);
 
     dialog_refresh_texts(&tab->ums_dialog, skin);
+    dialog_refresh_texts(&tab->mtp_options_dialog, skin);
     dialog_refresh_texts(&tab->ftp_options_dialog, skin);
     dialog_refresh_texts(&tab->message_dialog, skin);
+    dialog_refresh_texts(&tab->network_dialog, skin);
+    dialog_refresh_texts(&tab->quit_dialog, skin);
+    mtp_page_refresh_texts(&tab->mtp_page, context);
     ftp_page_refresh_texts(&tab->ftp_page, context);
 }
 
 void transfers_tab_update(TransfersTab *tab, TabContext *context, float delta_time, bool is_active) {
     ftp_page_update(&tab->ftp_page, context, delta_time);
-    if (!is_active || tab->ftp_page.is_open) return;
+    mtp_page_update(&tab->mtp_page, context, delta_time);
+    if (!is_active || transfers_tab_has_page(tab)) return;
 
     tab->network_time += delta_time;
     if (tab->network_time >= NETWORK_REFRESH_INTERVAL) refresh_network(tab, context);
 }
 
 bool transfers_tab_has_page(const TransfersTab *tab) {
-    return tab->ftp_page.is_open;
+    return tab->ftp_page.is_open || tab->mtp_page.is_open;
 }
 
 TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, uint32_t actions) {
+    if (tab->quit_dialog.is_open) return handle_quit_result(tab, dialog_handle_actions(&tab->quit_dialog, actions));
+
+    if (tab->mtp_page.is_open) {
+        mtp_page_handle_actions(&tab->mtp_page, context, actions);
+        return TAB_REQUEST_NONE;
+    }
+
     if (tab->ftp_page.is_open) {
         ftp_page_handle_actions(&tab->ftp_page, context, actions);
         if (!tab->ftp_page.is_open) refresh_network(tab, context);
@@ -648,8 +888,18 @@ TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, 
         return TAB_REQUEST_NONE;
     }
 
+    if (tab->network_dialog.is_open) {
+        handle_network_result(tab, context, dialog_handle_actions(&tab->network_dialog, actions));
+        return TAB_REQUEST_NONE;
+    }
+
     if (tab->ftp_options_dialog.is_open) {
         handle_ftp_options_result(tab, context, dialog_handle_actions(&tab->ftp_options_dialog, actions));
+        return TAB_REQUEST_NONE;
+    }
+
+    if (tab->mtp_options_dialog.is_open) {
+        handle_mtp_options_result(tab, context, dialog_handle_actions(&tab->mtp_options_dialog, actions));
         return TAB_REQUEST_NONE;
     }
 
@@ -663,10 +913,22 @@ TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, 
         open_ftp_options(tab, context, FTP_OPTION_PORT);
     }
 
+    if ((actions & (1u << ACTION_MENU)) && tab->focused_card == TRANSFERS_CARD_MTP) {
+        sound_play(SOUND_EFFECT_POPUP);
+        open_mtp_options(tab, context, MTP_OPTION_INSTALL);
+    }
+
     return TAB_REQUEST_NONE;
 }
 
 TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, float x, float y) {
+    if (tab->quit_dialog.is_open) return handle_quit_result(tab, dialog_handle_tap(&tab->quit_dialog, x, y));
+
+    if (tab->mtp_page.is_open) {
+        mtp_page_handle_tap(&tab->mtp_page, context, x, y);
+        return TAB_REQUEST_NONE;
+    }
+
     if (tab->ftp_page.is_open) {
         ftp_page_handle_tap(&tab->ftp_page, context, x, y);
         if (!tab->ftp_page.is_open) refresh_network(tab, context);
@@ -678,8 +940,18 @@ TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, floa
         return TAB_REQUEST_NONE;
     }
 
+    if (tab->network_dialog.is_open) {
+        handle_network_result(tab, context, dialog_handle_tap(&tab->network_dialog, x, y));
+        return TAB_REQUEST_NONE;
+    }
+
     if (tab->ftp_options_dialog.is_open) {
         handle_ftp_options_result(tab, context, dialog_handle_tap(&tab->ftp_options_dialog, x, y));
+        return TAB_REQUEST_NONE;
+    }
+
+    if (tab->mtp_options_dialog.is_open) {
+        handle_mtp_options_result(tab, context, dialog_handle_tap(&tab->mtp_options_dialog, x, y));
         return TAB_REQUEST_NONE;
     }
 
@@ -698,15 +970,21 @@ TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, floa
 
 bool transfers_tab_is_modal(const TransfersTab *tab) {
     return tab->ums_dialog.is_open
+        || tab->quit_dialog.is_open
+        || tab->network_dialog.is_open
+        || tab->mtp_options_dialog.is_open
         || tab->ftp_options_dialog.is_open
         || tab->message_dialog.is_open
+        || mtp_page_is_modal(&tab->mtp_page)
         || ftp_page_is_modal(&tab->ftp_page);
 }
 
 FooterLabels transfers_tab_get_footer_labels(const TransfersTab *tab) {
+    if (tab->mtp_page.is_open) return mtp_page_get_footer_labels();
     if (tab->ftp_page.is_open) return ftp_page_get_footer_labels();
 
-    if (tab->focused_card == TRANSFERS_CARD_FTP)
+    // MTP and FTP start a server and have options, UMS only restarts
+    if (tab->focused_card != TRANSFERS_CARD_UMS)
         return (FooterLabels){ STR_HINT_START, FOOTER_NO_LABEL, STR_HINT_OPTIONS, FOOTER_NO_LABEL };
 
     // Without Hekate there is nothing to start, so A is hidden instead of leading to an error
@@ -715,18 +993,47 @@ FooterLabels transfers_tab_get_footer_labels(const TransfersTab *tab) {
 }
 
 void transfers_tab_draw(const TransfersTab *tab, TabContext *context) {
+    if (tab->mtp_page.is_open) {
+        mtp_page_draw(&tab->mtp_page, context);
+        return;
+    }
+
     if (tab->ftp_page.is_open) {
         ftp_page_draw(&tab->ftp_page, context);
         return;
     }
 
+    draw_mtp_card(tab, context->skin, context->theme);
     draw_ftp_card(tab, context->skin, context->theme);
     draw_ums_card(tab, context->skin, context->theme);
 }
 
 void transfers_tab_draw_dialog(const TransfersTab *tab, TabContext *context) {
     dialog_draw(&tab->ums_dialog, context->skin, context->theme);
+    dialog_draw(&tab->mtp_options_dialog, context->skin, context->theme);
     dialog_draw(&tab->ftp_options_dialog, context->skin, context->theme);
     dialog_draw(&tab->message_dialog, context->skin, context->theme);
+    dialog_draw(&tab->network_dialog, context->skin, context->theme);
+    mtp_page_draw_dialog(&tab->mtp_page, context);
     ftp_page_draw_dialog(&tab->ftp_page, context);
+    dialog_draw(&tab->quit_dialog, context->skin, context->theme);
+}
+
+bool transfers_tab_confirm_quit(TransfersTab *tab, TabContext *context) {
+    if (tab->quit_dialog.is_open) return true;
+    if (!tab->mtp_page.is_open && !tab->ftp_page.is_open) return false;
+
+    // Quitting stops the server: the PC loses the console, and a copy in progress is cut
+    bool is_mtp = tab->mtp_page.is_open;
+    bool is_transferring = is_mtp ? tab->mtp_page.status.session.is_transferring : ftp_server_is_transferring(tab->ftp_page.server);
+    DialogContent content = {
+        .title = STR_QUIT_SERVER_TITLE,
+        .message = is_mtp ? STR_QUIT_MTP_MESSAGE : STR_QUIT_FTP_MESSAGE,
+        .confirm_label = STR_HINT_QUIT,
+        .cancel_label = STR_DIALOG_CANCEL,
+        .width = DIALOG_WIDTH,
+    };
+    if (is_transferring) snprintf(content.warning, sizeof(content.warning), "%s", i18n_get(STR_QUIT_SERVER_WARNING));
+    dialog_open(&tab->quit_dialog, context->skin, &content, 0);
+    return true;
 }

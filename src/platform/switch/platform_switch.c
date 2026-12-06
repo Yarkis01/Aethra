@@ -395,6 +395,20 @@ void platform_set_backlight(bool is_on) {
     else lblSwitchBacklightOff(0);
 }
 
+void platform_set_background_running(bool is_running) {
+    AppletType type = appletGetAppletType();
+    if (type != AppletType_Application && type != AppletType_SystemApplication) return;
+
+    // Without suspension the threads go on behind the HOME menu; the default suspends them there
+    AppletFocusHandlingMode mode = is_running ? AppletFocusHandlingMode_NoSuspend : AppletFocusHandlingMode_SuspendHomeSleep;
+    Result result = appletSetFocusHandlingMode(mode);
+    if (R_FAILED(result)) LOG_WARN("appletSetFocusHandlingMode failed: 0x%X", (unsigned int)result);
+}
+
+bool platform_is_in_focus(void) {
+    return appletGetFocusState() == AppletFocusState_InFocus;
+}
+
 void platform_set_keep_awake(bool is_awake) {
     // Auto sleep only applies to an application; the media playback state also keeps an applet awake and the screen undimmed
     Result result = appletSetAutoSleepDisabled(is_awake);

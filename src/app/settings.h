@@ -58,6 +58,16 @@ typedef enum {
 } AppTab;
 
 /**
+ * @brief Where the games sent to the install drive of MTP go.
+ */
+typedef enum {
+    SETTINGS_INSTALL_SD_CARD,
+    /** Memory of the console. */
+    SETTINGS_INSTALL_CONSOLE,
+    SETTINGS_INSTALL_TARGET_COUNT
+} SettingsInstallTarget;
+
+/**
  * @brief Preferences of the user, kept between launches.
  */
 typedef struct {
@@ -82,6 +92,11 @@ typedef struct {
     char ftp_password[SETTINGS_FTP_TEXT_LENGTH];
     /** The PC can copy files from the microSD, but cannot change anything. */
     bool is_ftp_read_only;
+    /** MTP shows a drive whose NSP and XCI files are installed as they come. */
+    bool is_mtp_install_enabled;
+    SettingsInstallTarget mtp_install_target;
+    /** MTP shows the screenshots and videos of the album, read only. */
+    bool is_mtp_album_shown;
 } Settings;
 
 /**

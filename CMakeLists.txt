@@ -44,9 +44,15 @@ set(COMMON_SOURCES
     src/features/settings/settings_tab.c
     src/features/system/hekate_boot_entries.c
     src/features/system/system_tab.c
+    src/features/transfers/file_reader.c
+    src/features/transfers/file_writer.c
     src/features/transfers/ftp_page.c
     src/features/transfers/ftp_path.c
     src/features/transfers/ftp_server.c
+    src/features/transfers/install_texts.c
+    src/features/transfers/mtp_page.c
+    src/features/transfers/mtp_server.c
+    src/features/transfers/mtp_session.c
     src/features/transfers/transfers_tab.c
     src/shared/audio/dsp_adpcm.c
     src/shared/audio/sound_archive.c
@@ -58,7 +64,6 @@ set(COMMON_SOURCES
     src/shared/i18n/lang_fr.c
     src/shared/ini.c
     src/shared/logger.c
-    src/shared/sha256.c
     src/ui/components/controls.c
     src/ui/components/dialog.c
     src/ui/components/footer.c
@@ -77,17 +82,24 @@ set(COMMON_SOURCES
 
 if(NINTENDO_SWITCH)
     set(PLATFORM_SOURCES
+        src/platform/switch/album_switch.c
         src/platform/switch/forwarder_switch.c
+        src/platform/switch/sha256_switch.c
         src/platform/switch/install_switch.c
         src/platform/switch/platform_switch.c
         src/platform/switch/system_switch.c
+        src/platform/switch/usb_switch.c
     )
 else()
     set(PLATFORM_SOURCES
+        src/platform/desktop/album_desktop.c
         src/platform/desktop/input_script.c
         src/platform/desktop/install_desktop.c
         src/platform/desktop/platform_desktop.c
+        # SHA-256 in C: the Switch uses the instructions of its processor instead, in sha256_switch.c
+        src/shared/sha256.c
         src/platform/desktop/system_desktop.c
+        src/platform/desktop/usb_desktop.c
     )
 endif()
 

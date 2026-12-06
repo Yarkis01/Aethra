@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "app/tab_context.h"
+#include "features/transfers/ftp_page.h"
 #include "platform/system_info.h"
 #include "ui/components/dialog.h"
 #include "ui/components/footer.h"
@@ -12,6 +13,18 @@
 
 /** Lines at the bottom of the UMS card: drive and Hekate version. */
 #define TRANSFERS_UMS_LINE_COUNT 2
+
+/** Lines at the bottom of the FTP card: address and user name. */
+#define TRANSFERS_FTP_LINE_COUNT 2
+
+/**
+ * @brief Cards of the tab, from left to right. MTP will come first, in the column left free.
+ */
+typedef enum {
+    TRANSFERS_CARD_FTP,
+    TRANSFERS_CARD_UMS,
+    TRANSFERS_CARD_COUNT
+} TransfersCard;
 
 /**
  * @brief Text of a label and its value.
@@ -22,9 +35,24 @@ typedef struct {
 } TransfersLine;
 
 /**
- * @brief Transfers tab: ways to reach the microSD from a PC. Only UMS for now, which restarts into Hekate.
+ * @brief Transfers tab: ways to reach the microSD from a PC. FTP runs on a page of its own; UMS restarts into Hekate.
  */
 typedef struct {
+    TransfersCard focused_card;
+    /** Connection, network name and address, read again now and then while the tab is shown. */
+    SystemInfo network;
+    float network_time;
+    FtpPage ftp_page;
+    /** Options of the FTP server, opened with X on its card. */
+    Dialog ftp_options_dialog;
+    /** Tells why the FTP server did not start. */
+    Dialog message_dialog;
+
+    TextTexture ftp_title;
+    TextTexture ftp_subtitle;
+    TextTexture ftp_description;
+    TransfersLine ftp_lines[TRANSFERS_FTP_LINE_COUNT];
+
     bool is_hekate_available;
     /** Version of Hekate read from its payload, empty when unknown. */
     char hekate_version[SYSTEM_INFO_TEXT_LENGTH];
@@ -60,7 +88,23 @@ void transfers_tab_destroy(TransfersTab *tab);
 void transfers_tab_refresh_texts(TransfersTab *tab, TabContext *context);
 
 /**
- * @brief Handles the buttons: A asks to restart into UMS, then the confirmation answers.
+ * @brief Reads the network again now and then, and follows the FTP server while its page is open.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @param delta_time Time elapsed since the previous frame, in seconds.
+ * @param is_active true while the tab is shown.
+ */
+void transfers_tab_update(TransfersTab *tab, TabContext *context, float delta_time, bool is_active);
+
+/**
+ * @brief Checks whether the tab shows a page of its own in place of the cards, which hides the tab bar.
+ * @param tab Tab.
+ * @return true while the FTP page is open.
+ */
+bool transfers_tab_has_page(const TransfersTab *tab);
+
+/**
+ * @brief Handles the buttons: left and right move between the cards, A starts what the card offers, X opens its options.
  * @param tab Tab.
  * @param context Shared resources and settings.
  * @param actions Bit mask of the triggered actions.
@@ -69,7 +113,7 @@ void transfers_tab_refresh_texts(TransfersTab *tab, TabContext *context);
 TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, uint32_t actions);
 
 /**
- * @brief Handles a tap on the UMS card or on the confirmation.
+ * @brief Handles a tap on a card or on a dialog.
  * @param tab Tab.
  * @param context Shared resources and settings.
  * @param x Horizontal position of the tap.
@@ -79,9 +123,9 @@ TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, 
 TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, float x, float y);
 
 /**
- * @brief Tells whether the confirmation is open.
+ * @brief Tells whether a dialog is open.
  * @param tab Tab.
- * @return true while the confirmation is open.
+ * @return true while a dialog is open.
  */
 bool transfers_tab_is_modal(const TransfersTab *tab);
 
@@ -100,7 +144,7 @@ FooterLabels transfers_tab_get_footer_labels(const TransfersTab *tab);
 void transfers_tab_draw(const TransfersTab *tab, TabContext *context);
 
 /**
- * @brief Draws the confirmation, when it is open.
+ * @brief Draws the open dialog, if any.
  * @param tab Tab.
  * @param context Shared resources and settings.
  */

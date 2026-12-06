@@ -20,6 +20,10 @@ typedef enum {
     ICON_TRANSFER_UMS,
     /** Arrow leaving a frame: the action closes Aethra. */
     ICON_EXIT,
+    ICON_EDIT,
+    ICON_ARROW_UP,
+    ICON_ARROW_DOWN,
+    ICON_INFO,
     ICON_CHECK,
     ICON_CHEVRON_UP,
     ICON_CHEVRON_DOWN,

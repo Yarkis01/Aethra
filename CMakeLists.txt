@@ -26,6 +26,7 @@ pkg_check_modules(SDL REQUIRED sdl2 SDL2_ttf SDL2_image)
 
 set(COMMON_SOURCES
     src/main.c
+    src/platform/network.c
     src/app/app.c
     src/app/settings.c
     src/features/forwarder/forwarder_builder.c
@@ -40,6 +41,9 @@ set(COMMON_SOURCES
     src/features/settings/settings_tab.c
     src/features/system/hekate_boot_entries.c
     src/features/system/system_tab.c
+    src/features/transfers/ftp_page.c
+    src/features/transfers/ftp_path.c
+    src/features/transfers/ftp_server.c
     src/features/transfers/transfers_tab.c
     src/shared/audio/dsp_adpcm.c
     src/shared/audio/sound_archive.c
@@ -123,7 +127,9 @@ else()
     endif()
     target_link_libraries(aethra PRIVATE ${DESKTOP_LDFLAGS})
 
-    if(NOT WIN32)
+    if(WIN32)
+        target_link_libraries(aethra PRIVATE ws2_32)
+    else()
         target_link_libraries(aethra PRIVATE m)
     endif()
 

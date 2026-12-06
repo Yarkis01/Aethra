@@ -394,3 +394,12 @@ void platform_set_backlight(bool is_on) {
     if (is_on) lblSwitchBacklightOn(0);
     else lblSwitchBacklightOff(0);
 }
+
+void platform_set_keep_awake(bool is_awake) {
+    // Auto sleep only applies to an application; the media playback state also keeps an applet awake and the screen undimmed
+    Result result = appletSetAutoSleepDisabled(is_awake);
+    if (R_FAILED(result)) LOG_WARN("appletSetAutoSleepDisabled failed: 0x%X", (unsigned int)result);
+
+    result = appletSetMediaPlaybackState(is_awake);
+    if (R_FAILED(result)) LOG_WARN("appletSetMediaPlaybackState failed: 0x%X", (unsigned int)result);
+}

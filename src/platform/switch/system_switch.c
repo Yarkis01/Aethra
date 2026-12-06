@@ -60,6 +60,9 @@
 #define AMS_CONFIG_API_VERSION ((SplConfigItem)65000)
 #define AMS_CONFIG_EMUMMC_TYPE ((SplConfigItem)65007)
 
+/** Size of each part of a concatenation file, the one the file system of the Switch gives them. */
+#define CONCATENATION_PART_SIZE 0xFFFF0000ull
+
 /** Program of the system menu, whose romfs holds the sound effects of the console. */
 #define QLAUNCH_PROGRAM_ID 0x0100000000001000ULL
 #define QLAUNCH_MOUNT_NAME "qlaunch"
@@ -352,6 +355,24 @@ void platform_read_system_info(SystemInfo *info) {
     read_set_info(info);
     read_hekate_version(info);
     read_storage(info);
+    read_network(info);
+}
+
+uint64_t platform_get_file_part_size(void) {
+    return CONCATENATION_PART_SIZE;
+}
+
+bool platform_set_concatenation_file(const char *path) {
+    Result result = fsdevSetConcatenationFileAttribute(path);
+    if (R_FAILED(result)) LOG_ERROR("fsdevSetConcatenationFileAttribute failed: 0x%x", result);
+    return R_SUCCEEDED(result);
+}
+
+void platform_read_network(SystemInfo *info) {
+    info->is_internet_connected = false;
+    info->wifi_bars = 0;
+    info->network_name[0] = '\0';
+    info->ip_address[0] = '\0';
     read_network(info);
 }
 

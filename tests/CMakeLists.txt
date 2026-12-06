@@ -16,7 +16,9 @@ function(aethra_add_test name)
         TEST_DATA_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data"
     )
     target_link_libraries(${name} PRIVATE ${TEST_LDFLAGS})
-    if(NOT WIN32)
+    if(WIN32)
+        target_link_libraries(${name} PRIVATE ws2_32)
+    else()
         target_link_libraries(${name} PRIVATE m)
     endif()
 
@@ -44,3 +46,4 @@ aethra_add_test(test_forwarder
     src/shared/byte_buffer.c
     src/shared/sha256.c
 )
+aethra_add_test(test_ftp src/features/transfers/ftp_path.c src/features/transfers/ftp_server.c src/platform/network.c)

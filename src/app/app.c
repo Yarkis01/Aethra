@@ -434,6 +434,28 @@ static bool has_user_input(uint32_t actions, const PlatformInput *input) {
 }
 
 /**
+ * @brief Checks whether a frame holds an input that turns the screen back on: a button or a touch.
+ *
+ * A stick does not count: brushed or drifting, it would light the screen up by mistake.
+ *
+ * @param actions Bit mask of the triggered actions.
+ * @param input Input state of the frame.
+ * @return true if a button was pressed or the screen touched.
+ */
+static bool is_wake_input(uint32_t actions, const PlatformInput *input) {
+    const uint32_t directions = (1u << ACTION_UP) | (1u << ACTION_DOWN) | (1u << ACTION_LEFT) | (1u << ACTION_RIGHT);
+    const uint32_t pad = (1u << CONTROLLER_BUTTON_UP)
+        | (1u << CONTROLLER_BUTTON_DOWN)
+        | (1u << CONTROLLER_BUTTON_LEFT)
+        | (1u << CONTROLLER_BUTTON_RIGHT);
+
+    // A direction only counts when it comes from the directional buttons
+    if ((actions & directions) != 0 && (input->controller.held_buttons & pad) == 0) actions &= ~directions;
+
+    return has_user_input(actions, input);
+}
+
+/**
  * @brief Reads the inputs of the frame and dispatches them.
  * @param app Application.
  * @param delta_time Time elapsed since the previous frame, in seconds.
@@ -449,17 +471,18 @@ static void app_handle_input(App *app, float delta_time) {
     }
 
     uint32_t actions = navigation_update(&app->navigation, input.held_actions, delta_time);
-    if (has_user_input(actions, &input)) {
-        app->idle_time = 0.0f;
 
-        // The input that wakes the screen up does nothing else, so that nothing happens unseen
-        if (app->is_screen_off) {
+    // While the screen is off, no input runs: nothing happens unseen, and the one that wakes it up does nothing else
+    if (app->is_screen_off) {
+        if (is_wake_input(actions, &input)) {
             LOG_INFO("Screen on");
             app_turn_screen_on(app);
             app->pointer.is_down = false;
-            return;
         }
+        return;
     }
+
+    if (has_user_input(actions, &input)) app->idle_time = 0.0f;
 
     app_handle_actions(app, actions);
     for (int index = 0; index < input.pointer_event_count; index++) {

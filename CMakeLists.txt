@@ -55,6 +55,7 @@ set(COMMON_SOURCES
     src/ui/components/footer.c
     src/ui/components/header.c
     src/ui/components/tab_bar.c
+    src/ui/dissolve.c
     src/ui/draw.c
     src/ui/icons.c
     src/ui/navigation.c

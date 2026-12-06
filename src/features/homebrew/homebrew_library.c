@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <SDL_image.h>
 
@@ -260,6 +261,36 @@ bool homebrew_library_scan(HomebrewLibrary *library, Language language) {
     char folder[HOMEBREW_PATH_LENGTH];
     snprintf(folder, sizeof(folder), "%s%s", platform_get_sd_root(), HOMEBREW_FOLDER);
     return scan_folder(library, folder, DISPLAY_ROOT HOMEBREW_FOLDER, true, language);
+}
+
+/**
+ * @brief Deletes the folder of a homebrew when it is left empty, unless it is the switch folder itself.
+ * @param app Homebrew whose .nro file was just deleted.
+ */
+static void delete_folder_if_empty(const HomebrewApp *app) {
+    char folder[HOMEBREW_PATH_LENGTH];
+    snprintf(folder, sizeof(folder), "%s", app->path);
+    char *separator = strrchr(folder, '/');
+    if (separator == NULL) return;
+
+    *separator = '\0';
+    char root_folder[HOMEBREW_PATH_LENGTH];
+    snprintf(root_folder, sizeof(root_folder), "%s%s", platform_get_sd_root(), HOMEBREW_FOLDER);
+    if (strcmp(folder, root_folder) == 0) return;
+
+    // rmdir only removes an empty folder: one still holding a config or another file is kept
+    if (rmdir(folder) == 0) LOG_INFO("Homebrew folder deleted: %s", folder);
+}
+
+bool homebrew_library_delete_app(const HomebrewApp *app) {
+    if (remove(app->path) != 0) {
+        LOG_ERROR("Cannot delete %s", app->display_path);
+        return false;
+    }
+
+    LOG_INFO("Homebrew deleted: %s", app->display_path);
+    delete_folder_if_empty(app);
+    return true;
 }
 
 void homebrew_library_free(HomebrewLibrary *library) {

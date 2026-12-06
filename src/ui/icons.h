@@ -30,6 +30,7 @@ typedef enum {
     ICON_IMAGE,
     ICON_EYE,
     ICON_EYE_OFF,
+    ICON_TRASH,
     /** Shape of a microSD card, filled; drawn twice to show how full it is. */
     ICON_SD_CARD,
     /** Body of a memory chip, filled. */

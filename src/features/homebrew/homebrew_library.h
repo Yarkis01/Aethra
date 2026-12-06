@@ -60,6 +60,14 @@ bool homebrew_library_scan(HomebrewLibrary *library, Language language);
 void homebrew_library_free(HomebrewLibrary *library);
 
 /**
+ * @brief Deletes the .nro file of a homebrew, then its folder when it is left empty.
+ * The switch folder itself is never deleted, and a folder holding anything else is kept.
+ * @param app Homebrew to delete.
+ * @return true if the .nro file was deleted, false otherwise.
+ */
+bool homebrew_library_delete_app(const HomebrewApp *app);
+
+/**
  * @brief Reads a part of the file of a homebrew, such as its icon or its NACP.
  * @param app Homebrew to read.
  * @param offset Position of the part in the file.

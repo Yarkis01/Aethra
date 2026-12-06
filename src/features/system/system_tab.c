@@ -341,22 +341,25 @@ static void open_power_dialog(SystemTab *tab, TabContext *context) {
         .cancel_label = STR_DIALOG_CANCEL,
         .width = DIALOG_WIDTH,
     };
-    content.items[POWER_CHOICE_OFF] = (DialogItem){ ICON_POWER_OFF, STR_POWER_OFF, STR_POWER_OFF_HINT, true, false };
+    content.items[POWER_CHOICE_OFF] = (DialogItem){
+        .icon = ICON_POWER_OFF,
+        .title = STR_POWER_OFF,
+        .subtitle = STR_POWER_OFF_HINT,
+        .is_enabled = true,
+    };
     // On Mariko the modchip starts Hekate on any reboot, so restarting straight into Atmosphère is impossible
     bool is_mariko = platform_is_mariko();
     content.items[POWER_CHOICE_RESTART] = (DialogItem){
-        ICON_RESTART,
-        STR_POWER_RESTART,
-        STR_POWER_RESTART_HINT,
-        !is_mariko,
-        false,
+        .icon = ICON_RESTART,
+        .title = STR_POWER_RESTART,
+        .subtitle = STR_POWER_RESTART_HINT,
+        .is_enabled = !is_mariko,
     };
     content.items[POWER_CHOICE_HEKATE] = (DialogItem){
-        ICON_REBOOT_HEKATE,
-        STR_POWER_HEKATE,
-        tab->is_hekate_available ? STR_POWER_HEKATE_HINT : STR_POWER_HEKATE_MISSING,
-        tab->is_hekate_available,
-        false,
+        .icon = ICON_REBOOT_HEKATE,
+        .title = STR_POWER_HEKATE,
+        .subtitle = tab->is_hekate_available ? STR_POWER_HEKATE_HINT : STR_POWER_HEKATE_MISSING,
+        .is_enabled = tab->is_hekate_available,
     };
 
     dialog_open(&tab->power_dialog, context->skin, &content, POWER_CHOICE_OFF);

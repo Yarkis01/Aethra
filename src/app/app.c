@@ -9,6 +9,7 @@
 #include "features/homebrew/homebrew_tab.h"
 #include "features/settings/settings_tab.h"
 #include "features/system/system_tab.h"
+#include "features/transfers/transfers_tab.h"
 #include "platform/platform.h"
 #include "shared/i18n/i18n.h"
 #include "shared/logger.h"
@@ -50,6 +51,7 @@ static const TabBarSource TAB_SOURCES[APP_TAB_COUNT] = {
     [APP_TAB_SETTINGS] = { ICON_TAB_SETTINGS, STR_TAB_SETTINGS },
     [APP_TAB_SYSTEM] = { ICON_TAB_SYSTEM, STR_TAB_SYSTEM },
     [APP_TAB_HOMEBREW] = { ICON_TAB_HOMEBREW, STR_TAB_HOMEBREW },
+    [APP_TAB_TRANSFERS] = { ICON_TAB_TRANSFERS, STR_TAB_TRANSFERS },
 };
 
 
@@ -89,6 +91,7 @@ typedef struct {
     SettingsTab settings_tab;
     SystemTab system_tab;
     HomebrewTab homebrew_tab;
+    TransfersTab transfers_tab;
     Skin skin;
     Theme theme;
     Navigation navigation;
@@ -146,7 +149,8 @@ static FooterLabels get_active_footer_labels(const App *app) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_get_footer_labels(&app->settings_tab);
     case APP_TAB_SYSTEM: return system_tab_get_footer_labels(&app->system_tab);
-    default: return homebrew_tab_get_footer_labels(&app->homebrew_tab);
+    case APP_TAB_HOMEBREW: return homebrew_tab_get_footer_labels(&app->homebrew_tab);
+    default: return transfers_tab_get_footer_labels(&app->transfers_tab);
     }
 }
 
@@ -168,7 +172,8 @@ static bool is_active_tab_modal(const App *app) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_is_modal(&app->settings_tab);
     case APP_TAB_SYSTEM: return system_tab_is_modal(&app->system_tab);
-    default: return homebrew_tab_is_modal(&app->homebrew_tab);
+    case APP_TAB_HOMEBREW: return homebrew_tab_is_modal(&app->homebrew_tab);
+    default: return transfers_tab_is_modal(&app->transfers_tab);
     }
 }
 
@@ -182,7 +187,8 @@ static TabRequest dispatch_actions(App *app, uint32_t actions) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_handle_actions(&app->settings_tab, &app->tab_context, actions);
     case APP_TAB_SYSTEM: return system_tab_handle_actions(&app->system_tab, &app->tab_context, actions);
-    default: return homebrew_tab_handle_actions(&app->homebrew_tab, &app->tab_context, actions);
+    case APP_TAB_HOMEBREW: return homebrew_tab_handle_actions(&app->homebrew_tab, &app->tab_context, actions);
+    default: return transfers_tab_handle_actions(&app->transfers_tab, &app->tab_context, actions);
     }
 }
 
@@ -197,7 +203,8 @@ static TabRequest dispatch_tap(App *app, float x, float y) {
     switch (get_active_tab(app)) {
     case APP_TAB_SETTINGS: return settings_tab_handle_tap(&app->settings_tab, &app->tab_context, x, y);
     case APP_TAB_SYSTEM: return system_tab_handle_tap(&app->system_tab, &app->tab_context, x, y);
-    default: return homebrew_tab_handle_tap(&app->homebrew_tab, &app->tab_context, x, y);
+    case APP_TAB_HOMEBREW: return homebrew_tab_handle_tap(&app->homebrew_tab, &app->tab_context, x, y);
+    default: return transfers_tab_handle_tap(&app->transfers_tab, &app->tab_context, x, y);
     }
 }
 
@@ -252,6 +259,7 @@ static bool app_init(App *app) {
     settings_tab_init(&app->settings_tab, &app->tab_context);
     system_tab_init(&app->system_tab, &app->tab_context);
     homebrew_tab_init(&app->homebrew_tab, &app->tab_context);
+    transfers_tab_init(&app->transfers_tab, &app->tab_context);
 
     FooterLabels labels = get_active_footer_labels(app);
     footer_init(&app->footer, &app->skin, &labels);
@@ -291,6 +299,7 @@ static void app_refresh_texts(App *app) {
     settings_tab_refresh_texts(&app->settings_tab, &app->tab_context);
     system_tab_refresh_texts(&app->system_tab, &app->tab_context);
     homebrew_tab_refresh_texts(&app->homebrew_tab, &app->tab_context);
+    transfers_tab_refresh_texts(&app->transfers_tab, &app->tab_context);
 }
 
 /**
@@ -529,6 +538,7 @@ static void draw_tab_content(App *app, AppTab tab) {
     if (tab == APP_TAB_SETTINGS) settings_tab_draw(&app->settings_tab, &app->tab_context);
     if (tab == APP_TAB_SYSTEM) system_tab_draw(&app->system_tab, &app->tab_context);
     if (tab == APP_TAB_HOMEBREW) homebrew_tab_draw(&app->homebrew_tab, &app->tab_context);
+    if (tab == APP_TAB_TRANSFERS) transfers_tab_draw(&app->transfers_tab, &app->tab_context);
 }
 
 /**
@@ -631,6 +641,7 @@ static void app_draw(App *app) {
         if (tab == APP_TAB_SETTINGS) settings_tab_draw_dialog(&app->settings_tab, &app->tab_context);
         if (tab == APP_TAB_SYSTEM) system_tab_draw_dialog(&app->system_tab, &app->tab_context);
         if (tab == APP_TAB_HOMEBREW) homebrew_tab_draw_dialog(&app->homebrew_tab, &app->tab_context);
+        if (tab == APP_TAB_TRANSFERS) transfers_tab_draw_dialog(&app->transfers_tab, &app->tab_context);
     }
 
     platform_present(&app->platform);
@@ -643,6 +654,7 @@ static void app_draw(App *app) {
 static void app_shutdown(App *app) {
     if (app->is_screen_off) platform_set_backlight(true);
 
+    transfers_tab_destroy(&app->transfers_tab);
     homebrew_tab_destroy(&app->homebrew_tab);
     system_tab_destroy(&app->system_tab);
     settings_tab_destroy(&app->settings_tab);

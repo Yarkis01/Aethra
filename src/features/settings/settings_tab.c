@@ -78,6 +78,7 @@ static const StringId TAB_LABELS[APP_TAB_COUNT] = {
     [APP_TAB_SETTINGS] = STR_TAB_SETTINGS,
     [APP_TAB_SYSTEM] = STR_TAB_SYSTEM,
     [APP_TAB_HOMEBREW] = STR_TAB_HOMEBREW,
+    [APP_TAB_TRANSFERS] = STR_TAB_TRANSFERS,
 };
 
 // Fixed dark tile behind the logo, the same in every theme like an app icon

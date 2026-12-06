@@ -51,6 +51,12 @@ static const IconSource SOURCES[ICON_COUNT] = {
         24, 24, 1.8f,
         "<path d='M12 3 3 7.5v9L12 21l9-4.5v-9z'/><path d='M3 7.5 12 12l9-4.5M12 12v9'/>",
     },
+    [ICON_TAB_TRANSFERS] = {
+        24, 24, 1.8f,
+        "<path d='M8 7h11M15 3l4 4-4 4M16 17H5M9 13l-4 4 4 4' stroke-linejoin='round'/>",
+    },
+    [ICON_TRANSFER_UMS] = { 24, 24, 2.0f, "<path d='M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 8v4l3 2'/>" },
+    [ICON_EXIT] = { 24, 24, 2.0f, "<path d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9'/>" },
     [ICON_CHECK] = { 24, 24, 2.5f, "<path d='m5 12 5 5 9-10'/>" },
     [ICON_CHEVRON_DOWN] = { 24, 24, 2.0f, "<path d='m6 9 6 6 6-6'/>" },
     [ICON_CHEVRON_LEFT] = { 24, 24, 2.0f, "<path d='m15 5-7 7 7 7'/>" },

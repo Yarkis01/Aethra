@@ -58,7 +58,8 @@ bool platform_is_mariko(void) {
 }
 
 bool platform_is_hekate_available(void) {
-    return true;
+    // Set AETHRA_NO_HEKATE to see the screens of a console without Hekate in the simulator
+    return getenv("AETHRA_NO_HEKATE") == NULL;
 }
 
 bool platform_power_off(void) {
@@ -73,6 +74,11 @@ bool platform_reboot(void) {
 
 bool platform_reboot_to_hekate(void) {
     LOG_INFO("Simulated reboot to Hekate");
+    return true;
+}
+
+bool platform_reboot_to_ums(void) {
+    LOG_INFO("Simulated reboot to Hekate UMS");
     return true;
 }
 

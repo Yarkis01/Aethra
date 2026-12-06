@@ -46,6 +46,7 @@ static const char *const TAB_NAMES[APP_TAB_COUNT] = {
     [APP_TAB_SETTINGS] = "settings",
     [APP_TAB_SYSTEM] = "system",
     [APP_TAB_HOMEBREW] = "homebrew",
+    [APP_TAB_TRANSFERS] = "transfers",
 };
 
 /**

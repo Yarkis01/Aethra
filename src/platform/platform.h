@@ -251,6 +251,12 @@ bool platform_reboot(void);
 bool platform_reboot_to_hekate(void);
 
 /**
+ * @brief Restarts the console into Hekate, which opens the microSD as a drive on the PC (USB mass storage).
+ * @return false if the request failed; on success the application is closed by the system.
+ */
+bool platform_reboot_to_ums(void);
+
+/**
  * @brief Asks the homebrew loader to start a homebrew once Aethra has quit.
  * @param path Path of the .nro file.
  * @return true if the loader accepted it, false when Aethra was not started by a loader that can do it.

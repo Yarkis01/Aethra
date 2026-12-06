@@ -24,6 +24,7 @@ typedef enum {
     ICON_ARROW_UP,
     ICON_ARROW_DOWN,
     ICON_INFO,
+    ICON_INSTALL,
     ICON_CHECK,
     ICON_CHEVRON_UP,
     ICON_CHEVRON_DOWN,

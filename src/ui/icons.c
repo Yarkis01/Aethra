@@ -62,6 +62,7 @@ static const IconSource SOURCES[ICON_COUNT] = {
     [ICON_ARROW_UP] = { 24, 24, 2.2f, "<path d='M12 20V6M6 12l6-6 6 6'/>" },
     [ICON_ARROW_DOWN] = { 24, 24, 2.2f, "<path d='M12 4v14M6 12l6 6 6-6'/>" },
     [ICON_INFO] = { 24, 24, 2.0f, "<circle cx='12' cy='12' r='9'/><path d='M12 11v5M12 8h.01'/>" },
+    [ICON_INSTALL] = { 24, 24, 2.2f, "<path d='M12 3v11M7 9l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2'/>" },
     [ICON_CHEVRON_UP] = { 24, 24, 2.0f, "<path d='m6 15 6-6 6 6'/>" },
     [ICON_CHEVRON_DOWN] = { 24, 24, 2.0f, "<path d='m6 9 6 6 6-6'/>" },
     [ICON_CHEVRON_LEFT] = { 24, 24, 2.0f, "<path d='m15 5-7 7 7 7'/>" },

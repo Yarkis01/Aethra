@@ -46,4 +46,22 @@ aethra_add_test(test_forwarder
     src/shared/byte_buffer.c
     src/shared/sha256.c
 )
-aethra_add_test(test_ftp src/features/transfers/ftp_path.c src/features/transfers/ftp_server.c src/platform/network.c)
+aethra_add_test(test_ftp
+    src/features/install/content_meta.c
+    src/features/install/installer.c
+    src/features/install/package_reader.c
+    src/features/transfers/ftp_path.c
+    src/features/transfers/ftp_server.c
+    src/platform/desktop/install_desktop.c
+    src/platform/network.c
+    src/shared/file_utils.c
+    src/shared/sha256.c
+)
+aethra_add_test(test_install
+    src/features/install/content_meta.c
+    src/features/install/installer.c
+    src/features/install/package_reader.c
+    src/platform/desktop/install_desktop.c
+    src/shared/file_utils.c
+    src/shared/sha256.c
+)

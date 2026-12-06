@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "features/install/installer.h"
 #include "features/transfers/ftp_path.h"
 
 /** Longest user name or password, terminator included. */
@@ -17,6 +18,9 @@
 
 /** Text of an IPv4 address, terminator included. */
 #define FTP_ADDRESS_LENGTH 16
+
+/** Longest name of the install folder, terminator included. */
+#define FTP_INSTALL_FOLDER_LENGTH 64
 
 /** Standard port of FTP, the one clients use when the address gives none. */
 #define FTP_STANDARD_PORT 21
@@ -35,6 +39,10 @@ typedef struct {
     char root[FTP_PATH_LENGTH];
     /** Size at which a file received becomes a concatenation file, as the microSD in FAT32 stops at 4 GB; 0 for none. */
     uint64_t file_part_size;
+    /** Folder shown at the root whose NSP and XCI files are installed as they come, instead of written; empty for none. */
+    char install_folder[FTP_INSTALL_FOLDER_LENGTH];
+    /** Where those files are installed. */
+    InstallStorage install_storage;
 } FtpConfig;
 
 /**
@@ -73,6 +81,14 @@ typedef struct {
     uint64_t transferred;
     /** Time the transfer ended, in SDL ticks. */
     uint32_t end_ticks;
+    /** A file sent to the install folder: it is installed, not written. */
+    bool is_install;
+    /** Name of the title installed, read once it is recorded; empty before. */
+    char title[FTP_ACTIVITY_NAME_LENGTH];
+    /** Bytes of contents installed, out of the total the package holds (0 until its header is read). */
+    uint64_t install_done;
+    uint64_t install_total;
+    InstallError install_error;
 } FtpActivity;
 
 /**

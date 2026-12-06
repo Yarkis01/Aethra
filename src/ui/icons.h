@@ -18,6 +18,7 @@ typedef enum {
     ICON_TAB_HOMEBREW,
     ICON_TAB_TRANSFERS,
     ICON_TRANSFER_UMS,
+    ICON_USB,
     /** Arrow leaving a frame: the action closes Aethra. */
     ICON_EXIT,
     ICON_EDIT,

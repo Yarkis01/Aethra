@@ -21,6 +21,8 @@
 
 #include <SDL.h>
 
+#include "features/transfers/file_reader.h"
+#include "features/transfers/file_writer.h"
 #include "platform/network.h"
 #include "platform/platform.h"
 #include "shared/logger.h"
@@ -42,14 +44,10 @@
 #define COMMAND_NAME_LENGTH 8
 /** Files are read and written by large blocks: the microSD is much slower with small ones. */
 #define TRANSFER_BUFFER_SIZE (512 * 1024)
-/** Blocks received from the network: one is written to the microSD while the next one fills. */
-#define WRITE_BUFFER_COUNT 2
-#define WRITER_STACK_SIZE (64 * 1024)
 /** Send and receive buffers of the data connections, large enough for the latency of Wi-Fi. */
 #define DATA_SOCKET_BUFFER_SIZE (1024 * 1024)
 #define BYTES_PER_MEGABYTE (1024.0 * 1024.0)
 /** Name of the first part of a concatenation file, inside its folder. */
-#define FIRST_PART_NAME "00"
 /** Bytes of a listing gathered before they are sent. */
 #define LISTING_BUFFER_SIZE (16 * 1024)
 #define LISTING_LINE_LENGTH (FTP_PATH_LENGTH + 128)
@@ -1044,25 +1042,25 @@ static void log_transfer(const char *path, const char *verb, bool is_done, uint6
 }
 
 /**
- * @brief Sends the content of a file on a data connection.
+ * @brief Sends the content of a file on a data connection. The file is read ahead while each block is sent.
  * @param server Server.
  * @param connection Data connection.
- * @param file Open file, at the offset to start from.
+ * @param reader File read ahead.
  * @param id Number of the transfer.
- * @param buffer Buffer of TRANSFER_BUFFER_SIZE bytes.
  * @param bytes Receives the number of bytes sent.
  * @return true when the whole file went through.
  */
-static bool send_file(FtpServer *server, PlatformSocket connection, FILE *file, uint32_t id, char *buffer, uint64_t *bytes) {
-    size_t read_count;
-    while ((read_count = fread(buffer, 1, TRANSFER_BUFFER_SIZE, file)) > 0) {
-        if (!send_all(server, connection, buffer, read_count)) return false;
+static bool send_file(FtpServer *server, PlatformSocket connection, FileReader *reader, uint32_t id, uint64_t *bytes) {
+    const uint8_t *data = NULL;
+    size_t size = 0;
+    while (file_reader_next(reader, &data, &size)) {
+        if (!send_all(server, connection, data, size)) return false;
 
-        add_progress(server, id, FTP_DIRECTION_SENT, read_count);
-        *bytes += read_count;
+        add_progress(server, id, FTP_DIRECTION_SENT, size);
+        *bytes += size;
     }
 
-    return ferror(file) == 0;
+    return !file_reader_is_failed(reader);
 }
 
 /**
@@ -1087,9 +1085,10 @@ static void handle_retr(FtpSession *session, const char *argument) {
         return;
     }
 
-    char *buffer = malloc(TRANSFER_BUFFER_SIZE);
-    if (buffer == NULL || (offset > 0 && fseeko(file, (off_t)offset, SEEK_SET) != 0)) {
-        free(buffer);
+    FileReader *reader = offset == 0 || fseeko(file, (off_t)offset, SEEK_SET) == 0
+        ? file_reader_start(file, FILE_READER_TO_END, TRANSFER_BUFFER_SIZE)
+        : NULL;
+    if (reader == NULL) {
         fclose(file);
         reply(session, "451 Cannot read the file");
         return;
@@ -1097,7 +1096,7 @@ static void handle_retr(FtpSession *session, const char *argument) {
 
     PlatformSocket connection = start_data_transfer(session);
     if (connection == PLATFORM_SOCKET_INVALID) {
-        free(buffer);
+        file_reader_stop(reader);
         fclose(file);
         return;
     }
@@ -1107,9 +1106,9 @@ static void handle_retr(FtpSession *session, const char *argument) {
     set_activity_start(server, id, offset);
     Uint64 start = SDL_GetPerformanceCounter();
     uint64_t bytes = 0;
-    bool is_done = send_file(server, connection, file, id, buffer, &bytes);
+    bool is_done = send_file(server, connection, reader, id, &bytes);
+    file_reader_stop(reader);
     fclose(file);
-    free(buffer);
     platform_socket_close(connection);
     end_activity(server, id, is_done);
 
@@ -1118,95 +1117,13 @@ static void handle_retr(FtpSession *session, const char *argument) {
 }
 
 /**
- * @brief Blocks received from the network, written to the microSD by a thread of their own.
- *
- * The network keeps being read while a block is written: a slow write of the microSD would otherwise
- * fill the TCP window, stop the PC, and make the speed drop.
+ * @brief Installation fed by the writer, whose progress is copied into its transfer.
  */
 typedef struct {
-    FILE *file;
-    /** Installation fed instead of the file, for the install folder; NULL otherwise. */
     Installer *installer;
     FtpServer *server;
-    /** Transfer whose install progress is followed. */
     uint32_t activity_id;
-    /** Real path of the file, to turn it into a concatenation file. */
-    const char *path;
-    /** Size past which the file becomes a concatenation file, 0 for none. */
-    uint64_t part_size;
-    /** Bytes in the file so far. */
-    uint64_t position;
-    /** true once the file is a concatenation file: the system then writes its parts. */
-    bool is_split;
-    char *buffers[WRITE_BUFFER_COUNT];
-    size_t lengths[WRITE_BUFFER_COUNT];
-    /** Blocks the receiver may fill. */
-    SDL_sem *free_count;
-    /** Blocks waiting to be written; a block of length 0 ends the writer. */
-    SDL_sem *full_count;
-    SDL_atomic_t is_failed;
-    /** Time spent writing, in performance counter ticks; read once the writer ended. */
-    Uint64 write_ticks;
-} FileWriter;
-
-/**
- * @brief Turns the file, full up to the size of a part, into a concatenation file: a folder holding it as its
- * first part "00", which the system reads as one file and grows by itself with the next parts.
- * @param writer Writer, whose file is closed then opened again at its end.
- * @return false when the file cannot be turned or opened again.
- */
-static bool convert_to_concatenation(FileWriter *writer) {
-    char temporary_path[REAL_PATH_LENGTH + 8];
-    char part_path[REAL_PATH_LENGTH + 8];
-    snprintf(temporary_path, sizeof(temporary_path), "%s.part", writer->path);
-    snprintf(part_path, sizeof(part_path), "%s/" FIRST_PART_NAME, writer->path);
-
-    bool is_closed = fclose(writer->file) == 0;
-    writer->file = NULL;
-    bool is_converted = is_closed
-        && rename(writer->path, temporary_path) == 0
-        && make_directory(writer->path)
-        && rename(temporary_path, part_path) == 0
-        && platform_set_concatenation_file(writer->path);
-    if (!is_converted) {
-        LOG_ERROR("FTP: %s cannot become a concatenation file", writer->path);
-        return false;
-    }
-
-    writer->file = fopen(writer->path, "r+b");
-    if (writer->file == NULL || fseeko(writer->file, 0, SEEK_END) != 0) {
-        LOG_ERROR("FTP: %s cannot be opened again as a concatenation file", writer->path);
-        return false;
-    }
-
-    LOG_INFO("FTP: %s goes past 4 GB, written as a concatenation file", writer->path);
-    writer->is_split = true;
-    return true;
-}
-
-/**
- * @brief Writes one block, turning the file into a concatenation file when it reaches the size of a part.
- * @param writer Writer.
- * @param data Bytes of the block.
- * @param length Number of bytes.
- * @return false when the microSD refused a write.
- */
-static bool write_block(FileWriter *writer, const char *data, size_t length) {
-    while (length > 0) {
-        bool is_limited = writer->part_size > 0 && !writer->is_split;
-        size_t chunk = length;
-        if (is_limited && chunk > writer->part_size - writer->position) chunk = (size_t)(writer->part_size - writer->position);
-
-        if (fwrite(data, 1, chunk, writer->file) != chunk) return false;
-
-        writer->position += chunk;
-        data += chunk;
-        length -= chunk;
-        if (is_limited && writer->position == writer->part_size && !convert_to_concatenation(writer)) return false;
-    }
-
-    return true;
-}
+} InstallFeed;
 
 /**
  * @brief Copies the progress of an installation into its transfer.
@@ -1231,83 +1148,17 @@ static void update_install_progress(FtpServer *server, uint32_t id, const Instal
 }
 
 /**
- * @brief Gives one block to the destination of the writer: the installation, or the file.
- * @param writer Writer.
+ * @brief Gives one block to the installation, from the thread of the writer.
+ * @param context InstallFeed.
  * @param data Bytes of the block.
- * @param length Number of bytes.
- * @return false when the destination refused it.
+ * @param size Number of bytes.
+ * @return false when the installation refused it.
  */
-static bool deliver_block(FileWriter *writer, const char *data, size_t length) {
-    if (writer->installer == NULL) return write_block(writer, data, length);
-
-    bool is_fed = installer_feed(writer->installer, (const uint8_t *)data, length);
-    update_install_progress(writer->server, writer->activity_id, writer->installer);
+static bool feed_installer(void *context, const uint8_t *data, size_t size) {
+    InstallFeed *feed = context;
+    bool is_fed = installer_feed(feed->installer, data, size);
+    update_install_progress(feed->server, feed->activity_id, feed->installer);
     return is_fed;
-}
-
-/**
- * @brief Writes the blocks in the order they were filled, until the block that ends the file.
- * @param data FileWriter.
- * @return 0.
- */
-static int run_file_writer(void *data) {
-    FileWriter *writer = data;
-    for (int index = 0;; index = (index + 1) % WRITE_BUFFER_COUNT) {
-        SDL_SemWait(writer->full_count);
-        size_t length = writer->lengths[index];
-        if (length == 0) return 0;
-
-        // After a failed write the blocks are only given back, so that the receiver never waits forever
-        if (SDL_AtomicGet(&writer->is_failed) == 0) {
-            Uint64 start = SDL_GetPerformanceCounter();
-            if (!deliver_block(writer, writer->buffers[index], length)) SDL_AtomicSet(&writer->is_failed, 1);
-            writer->write_ticks += SDL_GetPerformanceCounter() - start;
-        }
-
-        SDL_SemPost(writer->free_count);
-    }
-}
-
-/**
- * @brief Releases the blocks and the semaphores of a writer. Safe on a writer partly created.
- * @param writer Writer.
- */
-static void destroy_file_writer(FileWriter *writer) {
-    for (int index = 0; index < WRITE_BUFFER_COUNT; index++) free(writer->buffers[index]);
-    if (writer->free_count != NULL) SDL_DestroySemaphore(writer->free_count);
-    if (writer->full_count != NULL) SDL_DestroySemaphore(writer->full_count);
-}
-
-/**
- * @brief Creates the blocks and the semaphores of a writer.
- * @param writer Writer to fill.
- * @param file Open file the blocks are written to.
- * @param path Real path of the file.
- * @param part_size Size past which the file becomes a concatenation file, 0 for none.
- * @param position Bytes already in the file, where the writes start.
- * @return false when memory runs short; the writer is then released.
- */
-static bool create_file_writer(FileWriter *writer, FILE *file, const char *path, uint64_t part_size, uint64_t position) {
-    memset(writer, 0, sizeof(*writer));
-    writer->file = file;
-    writer->path = path;
-    writer->part_size = part_size;
-    writer->position = position;
-    // Past the size of a part, the file already is a concatenation file
-    writer->is_split = part_size > 0 && position > part_size;
-
-    bool is_created = true;
-    for (int index = 0; index < WRITE_BUFFER_COUNT; index++) {
-        writer->buffers[index] = malloc(TRANSFER_BUFFER_SIZE);
-        is_created = is_created && writer->buffers[index] != NULL;
-    }
-
-    writer->free_count = SDL_CreateSemaphore(WRITE_BUFFER_COUNT);
-    writer->full_count = SDL_CreateSemaphore(0);
-    if (is_created && writer->free_count != NULL && writer->full_count != NULL) return true;
-
-    destroy_file_writer(writer);
-    return false;
 }
 
 /**
@@ -1335,10 +1186,10 @@ static bool fill_block(FtpServer *server, PlatformSocket connection, char *buffe
 }
 
 /**
- * @brief Writes on a file what comes on a data connection, until the client closes it.
+ * @brief Gives to a writer what comes on a data connection, until the client closes it.
  * @param server Server.
  * @param connection Data connection.
- * @param writer Writer of the file, whose thread is running.
+ * @param writer Writer, whose blocks are TRANSFER_BUFFER_SIZE bytes.
  * @param id Number of the transfer.
  * @param bytes Receives the number of bytes received.
  * @return true when the whole file was received; the writer tells whether it was written.
@@ -1346,27 +1197,15 @@ static bool fill_block(FtpServer *server, PlatformSocket connection, char *buffe
 static bool receive_into_file(FtpServer *server, PlatformSocket connection, FileWriter *writer, uint32_t id, uint64_t *bytes) {
     bool is_received = true;
     bool is_ended = false;
-    int index = 0;
-    while (is_received && !is_ended && SDL_AtomicGet(&writer->is_failed) == 0) {
-        SDL_SemWait(writer->free_count);
+    while (is_received && !is_ended && !file_writer_is_failed(writer)) {
+        char *block = (char *)file_writer_acquire(writer);
         size_t used = 0;
-        is_received = fill_block(server, connection, writer->buffers[index], &used, &is_ended);
-        if (used == 0) {
-            SDL_SemPost(writer->free_count);
-            continue;
-        }
-
-        writer->lengths[index] = used;
-        SDL_SemPost(writer->full_count);
+        is_received = fill_block(server, connection, block, &used, &is_ended);
+        file_writer_commit(writer, used);
         add_progress(server, id, FTP_DIRECTION_RECEIVED, used);
         *bytes += used;
-        index = (index + 1) % WRITE_BUFFER_COUNT;
     }
 
-    // An empty block ends the writer, once the blocks before it are written
-    SDL_SemWait(writer->free_count);
-    writer->lengths[index] = 0;
-    SDL_SemPost(writer->full_count);
     return is_received;
 }
 
@@ -1483,45 +1322,35 @@ static void receive_install(FtpSession *session, const char *path, bool is_resum
     }
 
     Installer *installer = installer_begin(format, server->config.install_storage);
-    FileWriter writer;
-    if (installer == NULL || !create_file_writer(&writer, NULL, path, 0, 0)) {
+    InstallFeed feed = { installer, server, 0 };
+    FileWriter *writer = installer != NULL ? file_writer_start_sink(feed_installer, &feed, TRANSFER_BUFFER_SIZE) : NULL;
+    if (writer == NULL) {
         installer_free(installer);
         reply(session, "451 Cannot start the installation");
         return;
     }
 
-    writer.installer = installer;
-    writer.server = server;
     PlatformSocket connection = start_data_transfer(session);
-    uint32_t id = connection != PLATFORM_SOCKET_INVALID ? begin_activity(server, path, FTP_DIRECTION_RECEIVED, 0) : 0;
-    writer.activity_id = id;
-    SDL_Thread *thread = NULL;
-    if (connection != PLATFORM_SOCKET_INVALID) thread = SDL_CreateThreadWithStackSize(run_file_writer, "ftp_installer", WRITER_STACK_SIZE, &writer);
-
-    if (thread == NULL) {
-        if (connection != PLATFORM_SOCKET_INVALID) {
-            end_activity(server, id, false);
-            reply(session, "451 Cannot start the installation");
-        }
-
-        platform_socket_close(connection);
-        destroy_file_writer(&writer);
+    if (connection == PLATFORM_SOCKET_INVALID) {
+        file_writer_finish(writer, NULL);
         installer_free(installer);
         return;
     }
 
+    // The id is set before the first block reaches the thread of the writer
+    uint32_t id = begin_activity(server, path, FTP_DIRECTION_RECEIVED, 0);
+    feed.activity_id = id;
     set_install_state(server, id, installer, false);
     Uint64 start = SDL_GetPerformanceCounter();
     uint64_t bytes = 0;
-    bool is_received = receive_into_file(server, connection, &writer, id, &bytes);
-    SDL_WaitThread(thread, NULL);
+    bool is_received = receive_into_file(server, connection, writer, id, &bytes);
+    bool is_fed = file_writer_finish(writer, NULL);
     platform_socket_close(connection);
 
     // Once every byte is in, the contents are checked and the title recorded
-    bool is_installed = is_received && SDL_AtomicGet(&writer.is_failed) == 0 && installer_finish(installer);
+    bool is_installed = is_received && is_fed && installer_finish(installer);
     set_install_state(server, id, installer, true);
     end_activity(server, id, is_installed);
-    destroy_file_writer(&writer);
 
     // The failure is told just below, with its reason: no ", cut" here
     log_transfer(path, is_installed ? "installed" : "not installed", true, bytes, get_seconds_since(start), -1.0);
@@ -1572,38 +1401,25 @@ static void receive_file(FtpSession *session, const char *argument, bool is_appe
         return;
     }
 
-    FileWriter writer;
-    if (!create_file_writer(&writer, file, real_path, server->config.file_part_size, position)) {
+    FileWriter *writer = file_writer_start_file(file, real_path, server->config.file_part_size, position, TRANSFER_BUFFER_SIZE);
+    if (writer == NULL) {
         fclose(file);
         reply(session, "451 Cannot write the file");
         return;
     }
 
     PlatformSocket connection = start_data_transfer(session);
-    SDL_Thread *thread = NULL;
-    if (connection != PLATFORM_SOCKET_INVALID) {
-        thread = SDL_CreateThreadWithStackSize(run_file_writer, "ftp_writer", WRITER_STACK_SIZE, &writer);
-        if (thread == NULL) LOG_ERROR("FTP: cannot start the writer: %s", SDL_GetError());
-    }
-
-    if (thread == NULL) {
-        if (connection != PLATFORM_SOCKET_INVALID) reply(session, "451 Cannot write the file");
-        platform_socket_close(connection);
-        destroy_file_writer(&writer);
-        fclose(file);
+    if (connection == PLATFORM_SOCKET_INVALID) {
+        file_writer_finish(writer, NULL);
         return;
     }
 
     uint32_t id = begin_activity(server, path, FTP_DIRECTION_RECEIVED, 0);
     Uint64 start = SDL_GetPerformanceCounter();
     uint64_t bytes = 0;
-    bool is_done = receive_into_file(server, connection, &writer, id, &bytes);
-    SDL_WaitThread(thread, NULL);
-    is_done = is_done && SDL_AtomicGet(&writer.is_failed) == 0;
-    // fclose writes what the library still holds, so it can fail as well; the writer may have opened the file again
-    if (writer.file != NULL) is_done = fclose(writer.file) == 0 && is_done;
-    double write_seconds = (double)writer.write_ticks / (double)SDL_GetPerformanceFrequency();
-    destroy_file_writer(&writer);
+    bool is_done = receive_into_file(server, connection, writer, id, &bytes);
+    double write_seconds = 0.0;
+    is_done = file_writer_finish(writer, &write_seconds) && is_done;
     platform_socket_close(connection);
     end_activity(server, id, is_done);
 

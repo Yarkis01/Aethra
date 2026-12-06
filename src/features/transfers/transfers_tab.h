@@ -6,6 +6,7 @@
 
 #include "app/tab_context.h"
 #include "features/transfers/ftp_page.h"
+#include "features/transfers/mtp_server.h"
 #include "platform/system_info.h"
 #include "ui/components/dialog.h"
 #include "ui/components/footer.h"
@@ -17,10 +18,13 @@
 /** Lines at the bottom of the FTP card: address and user name. */
 #define TRANSFERS_FTP_LINE_COUNT 2
 
+#define TRANSFERS_MTP_LINE_COUNT 2
+
 /**
  * @brief Cards of the tab, from left to right. MTP will come first, in the column left free.
  */
 typedef enum {
+    TRANSFERS_CARD_MTP,
     TRANSFERS_CARD_FTP,
     TRANSFERS_CARD_UMS,
     TRANSFERS_CARD_COUNT
@@ -52,6 +56,15 @@ typedef struct {
     TextTexture ftp_subtitle;
     TextTexture ftp_description;
     TransfersLine ftp_lines[TRANSFERS_FTP_LINE_COUNT];
+
+    /** Running MTP server, NULL when stopped. */
+    MtpServer *mtp_server;
+    /** Last status shown on the card. */
+    MtpServerStatus mtp_status;
+    TextTexture mtp_title;
+    TextTexture mtp_subtitle;
+    TextTexture mtp_description;
+    TransfersLine mtp_lines[TRANSFERS_MTP_LINE_COUNT];
 
     bool is_hekate_available;
     /** Version of Hekate read from its payload, empty when unknown. */

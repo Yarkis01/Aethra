@@ -44,9 +44,13 @@ set(COMMON_SOURCES
     src/features/settings/settings_tab.c
     src/features/system/hekate_boot_entries.c
     src/features/system/system_tab.c
+    src/features/transfers/file_reader.c
+    src/features/transfers/file_writer.c
     src/features/transfers/ftp_page.c
     src/features/transfers/ftp_path.c
     src/features/transfers/ftp_server.c
+    src/features/transfers/mtp_server.c
+    src/features/transfers/mtp_session.c
     src/features/transfers/transfers_tab.c
     src/shared/audio/dsp_adpcm.c
     src/shared/audio/sound_archive.c
@@ -81,6 +85,7 @@ if(NINTENDO_SWITCH)
         src/platform/switch/install_switch.c
         src/platform/switch/platform_switch.c
         src/platform/switch/system_switch.c
+        src/platform/switch/usb_switch.c
     )
 else()
     set(PLATFORM_SOURCES
@@ -88,6 +93,7 @@ else()
         src/platform/desktop/install_desktop.c
         src/platform/desktop/platform_desktop.c
         src/platform/desktop/system_desktop.c
+        src/platform/desktop/usb_desktop.c
     )
 endif()
 

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "platform/platform.h"
+#include "shared/format.h"
 #include "shared/i18n/i18n.h"
 #include "shared/logger.h"
 #include "ui/draw.h"
@@ -14,9 +15,6 @@
 #define SECTION_HEIGHT 448
 #define COLUMN_COUNT 3
 #define CARD_WIDTH ((LAYOUT_CONTENT_WIDTH - LAYOUT_PANEL_GAP * (COLUMN_COUNT - 1)) / COLUMN_COUNT)
-/** Column of the FTP card: MTP will take the one on its left. */
-#define FTP_CARD_COLUMN 1
-#define UMS_CARD_COLUMN 2
 #define CARD_PADDING 24
 #define CARD_GAP 16
 #define TEXT_WIDTH (CARD_WIDTH - CARD_PADDING * 2)
@@ -68,6 +66,14 @@ typedef enum {
 } UmsLine;
 
 /**
+ * @brief Lines of the MTP card.
+ */
+typedef enum {
+    MTP_LINE_DRIVE,
+    MTP_LINE_SENT
+} MtpLine;
+
+/**
  * @brief Lines of the FTP card.
  */
 typedef enum {
@@ -92,8 +98,8 @@ typedef enum {
  * @return The rectangle.
  */
 static SDL_FRect get_card_rect(TransfersCard card) {
-    int column = card == TRANSFERS_CARD_FTP ? FTP_CARD_COLUMN : UMS_CARD_COLUMN;
-    float x = LAYOUT_SCREEN_MARGIN + (CARD_WIDTH + LAYOUT_PANEL_GAP) * column;
+    // The cards follow their order, one per column
+    float x = LAYOUT_SCREEN_MARGIN + (CARD_WIDTH + LAYOUT_PANEL_GAP) * (int)card;
     return (SDL_FRect){ x, LAYOUT_CONTENT_TOP, CARD_WIDTH, SECTION_HEIGHT };
 }
 
@@ -141,6 +147,31 @@ static void render_ftp_card_texts(TransfersTab *tab, TabContext *context) {
 
     const char *user = settings->ftp_user[0] != '\0' ? settings->ftp_user : i18n_get(STR_TRANSFERS_ANONYMOUS);
     set_line(&tab->ftp_lines[FTP_LINE_USER], skin, i18n_get(STR_TRANSFERS_USER), user);
+}
+
+/**
+ * @brief Renders the texts of the MTP card that follow the server: its state and the bytes sent.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void render_mtp_card_texts(TransfersTab *tab, TabContext *context) {
+    Skin *skin = context->skin;
+    StringId state = STR_TRANSFERS_MTP_STOPPED;
+    if (tab->mtp_server != NULL) state = tab->mtp_status.is_connected ? STR_TRANSFERS_MTP_CONNECTED : STR_TRANSFERS_MTP_WAITING;
+    text_texture_set_fitted(&tab->mtp_subtitle, skin->renderer, skin_get_font(skin, SUBTITLE_FONT_SIZE, false), i18n_get(state), TEXT_WIDTH);
+
+    char sent[TEXT_LENGTH];
+    format_size(sent, sizeof(sent), tab->mtp_status.session.sent);
+    set_line(&tab->mtp_lines[MTP_LINE_DRIVE], skin, i18n_get(STR_TRANSFERS_DRIVE), SD_CARD_NAME);
+    set_line(&tab->mtp_lines[MTP_LINE_SENT], skin, i18n_get(STR_TRANSFERS_SENT), sent);
+}
+
+/**
+ * @brief Keeps the console awake while a server runs, as it would stop them by sleeping.
+ * @param tab Tab.
+ */
+static void update_keep_awake(const TransfersTab *tab) {
+    platform_set_keep_awake(tab->mtp_server != NULL || tab->ftp_page.is_open);
 }
 
 /**
@@ -195,6 +226,33 @@ static void start_ftp(TransfersTab *tab, TabContext *context) {
     }
 
     sound_play(SOUND_EFFECT_CONFIRM);
+}
+
+/**
+ * @brief Starts the MTP server, or stops it when it runs.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void toggle_mtp(TransfersTab *tab, TabContext *context) {
+    if (tab->mtp_server != NULL) {
+        mtp_server_stop(tab->mtp_server);
+        tab->mtp_server = NULL;
+        sound_play(SOUND_EFFECT_TOGGLE_OFF);
+    } else {
+        MtpConfig config = { 0 };
+        snprintf(config.sd_root, sizeof(config.sd_root), "%s", platform_get_sd_root());
+        tab->mtp_server = mtp_server_start(&config);
+        if (tab->mtp_server == NULL) {
+            open_message_dialog(tab, context, STR_MTP_START_FAILED_TITLE, i18n_get(STR_MTP_START_FAILED_MESSAGE));
+            return;
+        }
+
+        sound_play(SOUND_EFFECT_TOGGLE_ON);
+    }
+
+    tab->mtp_status = (MtpServerStatus){ 0 };
+    update_keep_awake(tab);
+    render_mtp_card_texts(tab, context);
 }
 
 /**
@@ -373,13 +431,14 @@ static TabRequest handle_ums_result(TransfersTab *tab, DialogResult result) {
 }
 
 /**
- * @brief Runs what a card offers: FTP starts its server, UMS asks to restart.
+ * @brief Runs what a card offers: MTP starts or stops, FTP starts its server, UMS asks to restart.
  * @param tab Tab.
  * @param context Shared resources and settings.
  * @param card Card.
  */
 static void activate_card(TransfersTab *tab, TabContext *context, TransfersCard card) {
-    if (card == TRANSFERS_CARD_FTP) start_ftp(tab, context);
+    if (card == TRANSFERS_CARD_MTP) toggle_mtp(tab, context);
+    else if (card == TRANSFERS_CARD_FTP) start_ftp(tab, context);
     else if (tab->is_hekate_available) open_ums_dialog(tab, context);
 }
 
@@ -504,6 +563,22 @@ static void draw_missing_box(const TransfersTab *tab, Skin *skin, const Theme *t
 }
 
 /**
+ * @brief Draws the MTP card: its state, description and lines.
+ * @param tab Tab.
+ * @param skin Skin providing the shapes.
+ * @param theme Theme providing the colors.
+ */
+static void draw_mtp_card(const TransfersTab *tab, Skin *skin, const Theme *theme) {
+    SDL_FRect card = get_card_rect(TRANSFERS_CARD_MTP);
+    bool is_focused = tab->focused_card == TRANSFERS_CARD_MTP;
+    draw_card_frame(skin, theme, card, ICON_USB, true, is_focused);
+
+    float y = draw_card_heading(skin, theme, card, &tab->mtp_title, &tab->mtp_subtitle);
+    draw_text(skin->renderer, &tab->mtp_description, card.x + CARD_PADDING, y, theme->colors.text_secondary);
+    draw_card_lines(skin, theme, card, tab->mtp_lines, TRANSFERS_MTP_LINE_COUNT, -1);
+}
+
+/**
  * @brief Draws the FTP card: its network, description and lines.
  * @param tab Tab.
  * @param skin Skin providing the shapes.
@@ -568,16 +643,25 @@ void transfers_tab_init(TransfersTab *tab, TabContext *context) {
 }
 
 void transfers_tab_destroy(TransfersTab *tab) {
+    mtp_server_stop(tab->mtp_server);
+    tab->mtp_server = NULL;
     ftp_page_close(&tab->ftp_page);
+    update_keep_awake(tab);
     dialog_close(&tab->ums_dialog);
     dialog_close(&tab->ftp_options_dialog);
     dialog_close(&tab->message_dialog);
 
     TextTexture *texts[] = {
-        &tab->ftp_title, &tab->ftp_subtitle, &tab->ftp_description, &tab->ums_title, &tab->ums_subtitle,
+        &tab->mtp_title, &tab->mtp_subtitle, &tab->mtp_description, &tab->ftp_title, &tab->ftp_subtitle,
+        &tab->ftp_description, &tab->ums_title, &tab->ums_subtitle,
         &tab->ums_description, &tab->ums_closes, &tab->missing_title, &tab->missing_message,
     };
     for (size_t index = 0; index < sizeof(texts) / sizeof(texts[0]); index++) text_texture_destroy(texts[index]);
+
+    for (int index = 0; index < TRANSFERS_MTP_LINE_COUNT; index++) {
+        text_texture_destroy(&tab->mtp_lines[index].label);
+        text_texture_destroy(&tab->mtp_lines[index].value);
+    }
 
     for (int index = 0; index < TRANSFERS_FTP_LINE_COUNT; index++) {
         text_texture_destroy(&tab->ftp_lines[index].label);
@@ -596,6 +680,10 @@ void transfers_tab_refresh_texts(TransfersTab *tab, TabContext *context) {
     TTF_Font *title_font = skin_get_font(skin, TITLE_FONT_SIZE, true);
     TTF_Font *subtitle_font = skin_get_font(skin, SUBTITLE_FONT_SIZE, false);
     TTF_Font *description_font = skin_get_font(skin, DESCRIPTION_FONT_SIZE, false);
+
+    text_texture_set(&tab->mtp_title, renderer, title_font, i18n_get(STR_TRANSFERS_MTP_TITLE), 0);
+    text_texture_set(&tab->mtp_description, renderer, description_font, i18n_get(STR_TRANSFERS_MTP_DESCRIPTION), TEXT_WIDTH);
+    render_mtp_card_texts(tab, context);
 
     text_texture_set(&tab->ftp_title, renderer, title_font, i18n_get(STR_TRANSFERS_FTP_TITLE), 0);
     text_texture_set(&tab->ftp_description, renderer, description_font, i18n_get(STR_TRANSFERS_FTP_DESCRIPTION), TEXT_WIDTH);
@@ -626,6 +714,16 @@ void transfers_tab_refresh_texts(TransfersTab *tab, TabContext *context) {
 
 void transfers_tab_update(TransfersTab *tab, TabContext *context, float delta_time, bool is_active) {
     ftp_page_update(&tab->ftp_page, context, delta_time);
+
+    // The card is rendered again only when the server moved on
+    if (tab->mtp_server != NULL) {
+        MtpServerStatus status;
+        mtp_server_get_status(tab->mtp_server, &status);
+        bool is_changed = status.is_connected != tab->mtp_status.is_connected || status.session.revision != tab->mtp_status.session.revision;
+        tab->mtp_status = status;
+        if (is_changed) render_mtp_card_texts(tab, context);
+    }
+
     if (!is_active || tab->ftp_page.is_open) return;
 
     tab->network_time += delta_time;
@@ -639,7 +737,10 @@ bool transfers_tab_has_page(const TransfersTab *tab) {
 TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, uint32_t actions) {
     if (tab->ftp_page.is_open) {
         ftp_page_handle_actions(&tab->ftp_page, context, actions);
-        if (!tab->ftp_page.is_open) refresh_network(tab, context);
+        if (tab->ftp_page.is_open) return TAB_REQUEST_NONE;
+
+        refresh_network(tab, context);
+        update_keep_awake(tab);
         return TAB_REQUEST_NONE;
     }
 
@@ -669,7 +770,10 @@ TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, 
 TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, float x, float y) {
     if (tab->ftp_page.is_open) {
         ftp_page_handle_tap(&tab->ftp_page, context, x, y);
-        if (!tab->ftp_page.is_open) refresh_network(tab, context);
+        if (tab->ftp_page.is_open) return TAB_REQUEST_NONE;
+
+        refresh_network(tab, context);
+        update_keep_awake(tab);
         return TAB_REQUEST_NONE;
     }
 
@@ -706,6 +810,11 @@ bool transfers_tab_is_modal(const TransfersTab *tab) {
 FooterLabels transfers_tab_get_footer_labels(const TransfersTab *tab) {
     if (tab->ftp_page.is_open) return ftp_page_get_footer_labels();
 
+    if (tab->focused_card == TRANSFERS_CARD_MTP) {
+        StringId confirm = tab->mtp_server != NULL ? STR_HINT_STOP : STR_HINT_START;
+        return (FooterLabels){ confirm, FOOTER_NO_LABEL, FOOTER_NO_LABEL, FOOTER_NO_LABEL };
+    }
+
     if (tab->focused_card == TRANSFERS_CARD_FTP)
         return (FooterLabels){ STR_HINT_START, FOOTER_NO_LABEL, STR_HINT_OPTIONS, FOOTER_NO_LABEL };
 
@@ -720,6 +829,7 @@ void transfers_tab_draw(const TransfersTab *tab, TabContext *context) {
         return;
     }
 
+    draw_mtp_card(tab, context->skin, context->theme);
     draw_ftp_card(tab, context->skin, context->theme);
     draw_ums_card(tab, context->skin, context->theme);
 }

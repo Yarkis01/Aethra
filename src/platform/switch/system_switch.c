@@ -368,6 +368,20 @@ bool platform_set_concatenation_file(const char *path) {
     return R_SUCCEEDED(result);
 }
 
+bool platform_read_sd_space(uint64_t *total, uint64_t *free_space) {
+    if (R_FAILED(nsInitialize())) return false;
+
+    s64 total_size = 0;
+    s64 free_size = 0;
+    bool is_read = R_SUCCEEDED(nsGetTotalSpaceSize(NcmStorageId_SdCard, &total_size))
+        && R_SUCCEEDED(nsGetFreeSpaceSize(NcmStorageId_SdCard, &free_size));
+    nsExit();
+
+    *total = is_read ? (uint64_t)total_size : 0;
+    *free_space = is_read ? (uint64_t)free_size : 0;
+    return is_read;
+}
+
 void platform_read_network(SystemInfo *info) {
     info->is_internet_connected = false;
     info->wifi_bars = 0;

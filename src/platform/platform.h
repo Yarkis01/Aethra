@@ -225,6 +225,14 @@ void platform_read_system_info(SystemInfo *info);
 void platform_read_network(SystemInfo *info);
 
 /**
+ * @brief Reads only the size and free space of the microSD, which a thread may ask for. Simulated on desktop.
+ * @param total Receives the size, in bytes.
+ * @param free_space Receives the free space, in bytes.
+ * @return false when they cannot be read.
+ */
+bool platform_read_sd_space(uint64_t *total, uint64_t *free_space);
+
+/**
  * @brief Reads the clocks, loads, temperatures and memory use. Simulated on desktop.
  *
  * The CPU load is measured since the previous call, so it should be called at a steady pace.

@@ -21,6 +21,7 @@ typedef enum {
     /** Arrow leaving a frame: the action closes Aethra. */
     ICON_EXIT,
     ICON_CHECK,
+    ICON_CHEVRON_UP,
     ICON_CHEVRON_DOWN,
     ICON_CHEVRON_LEFT,
     ICON_CHEVRON_RIGHT,

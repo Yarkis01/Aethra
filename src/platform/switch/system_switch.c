@@ -24,9 +24,11 @@
 
 // Bytes of the boot configuration, and the values that open the microSD as a USB drive
 #define HEKATE_BOOT_FLAGS 0
+#define HEKATE_AUTOBOOT_INDEX 1
+#define HEKATE_AUTOBOOT_LIST 2
 #define HEKATE_EXTRA_FLAGS 3
 #define HEKATE_UMS_TARGET 4
-/** Uses the autoboot entry given here (none) instead of the one of hekate_ipl.ini, which would start a system first. */
+/** Uses the autoboot entry given here instead of the one of hekate_ipl.ini; entry 0 starts none. */
 #define HEKATE_FORCE_AUTOBOOT 0x01
 #define HEKATE_EXTRA_UMS 0x20
 #define HEKATE_UMS_SD_CARD 0
@@ -46,8 +48,13 @@
 /** Time the RTC takes to copy its registers, in nanoseconds. */
 #define RTC_UPDATE_DELAY 16000000ULL
 
-/** Reboot reason of Hekate that opens a USB drive, the drive being given by bits 9 to 11 (0 for the microSD). */
+// Reboot reasons of Hekate: bits 0 to 3 give the reason, bits 4 to 7 the entry, bit 8 its list, bits 9 to 11 the USB drive
+#define REBOOT_REASON_NONE 0
+#define REBOOT_REASON_ENTRY 1
 #define REBOOT_REASON_UMS 3
+#define REBOOT_REASON_INDEX_SHIFT 4
+#define REBOOT_REASON_LIST_SHIFT 8
+#define REBOOT_REASON_MAX_INDEX 15
 
 // Configuration items that Atmosphère adds to the spl service
 #define AMS_CONFIG_API_VERSION ((SplConfigItem)65000)
@@ -481,10 +488,13 @@ bool platform_reboot_to_hekate(void) {
 }
 
 /**
- * @brief Writes the boot configuration that opens the microSD as a USB drive into the loaded payload.
+ * @brief Writes a boot configuration into the loaded payload, read by Hekate when it starts.
+ * @param index Boot entry to start, 0 for none.
+ * @param is_in_ini_folder true when the entry is numbered in the list of the ini folder.
+ * @param extra_flags HEKATE_EXTRA_UMS to open the microSD as a USB drive, 0 otherwise.
  * @return false when the payload is not Hekate.
  */
-static bool set_payload_ums(void) {
+static bool set_payload_boot_config(int index, bool is_in_ini_folder, u8 extra_flags) {
     if (memcmp(s_payload + HEKATE_MAGIC_OFFSET, HEKATE_VERSION_MAGIC, strlen(HEKATE_VERSION_MAGIC)) != 0) {
         LOG_ERROR("The payload %s is not Hekate", HEKATE_PAYLOAD_PATH);
         return false;
@@ -493,9 +503,25 @@ static bool set_payload_ums(void) {
     u8 *config = s_payload + HEKATE_BOOT_CONFIG_OFFSET;
     memset(config, 0, HEKATE_BOOT_CONFIG_SIZE);
     config[HEKATE_BOOT_FLAGS] = HEKATE_FORCE_AUTOBOOT;
-    config[HEKATE_EXTRA_FLAGS] = HEKATE_EXTRA_UMS;
+    config[HEKATE_AUTOBOOT_INDEX] = (u8)index;
+    config[HEKATE_AUTOBOOT_LIST] = is_in_ini_folder ? 1 : 0;
+    config[HEKATE_EXTRA_FLAGS] = extra_flags;
     config[HEKATE_UMS_TARGET] = HEKATE_UMS_SD_CARD;
     return true;
+}
+
+/**
+ * @brief Restarts an Erista into Hekate with a boot configuration.
+ * @param index Boot entry to start, 0 for none.
+ * @param is_in_ini_folder true when the entry is numbered in the list of the ini folder.
+ * @param extra_flags HEKATE_EXTRA_UMS to open the microSD as a USB drive, 0 otherwise.
+ * @return false if the request failed.
+ */
+static bool reboot_erista_with_config(int index, bool is_in_ini_folder, u8 extra_flags) {
+    if (!load_hekate_payload() || !set_payload_boot_config(index, is_in_ini_folder, extra_flags) || !send_reboot_payload())
+        return false;
+
+    return reboot_system();
 }
 
 /**
@@ -594,10 +620,10 @@ static void clear_reboot_reason(I2cSession *session) {
 
 /**
  * @brief Writes or removes the reboot reason that Hekate reads on a Mariko.
- * @param is_set true to write the UMS reason, false to remove any reason.
+ * @param reason Reboot reason to write, REBOOT_REASON_NONE to remove any reason.
  * @return true once the RTC holds what was asked.
  */
-static bool set_mariko_ums_reason(bool is_set) {
+static bool set_mariko_reboot_reason(u16 reason) {
     if (R_FAILED(i2cInitialize())) return false;
 
     I2cSession session;
@@ -606,9 +632,9 @@ static bool set_mariko_ums_reason(bool is_set) {
         return false;
     }
 
-    bool is_done = true;
-    if (is_set) is_done = write_reboot_reason(&session, REBOOT_REASON_UMS);
-    // A reason left half written, or not followed by a reboot, would open the USB drive at the next reboot
+    bool is_set = reason != REBOOT_REASON_NONE;
+    bool is_done = !is_set || write_reboot_reason(&session, reason);
+    // A reason left half written, or not followed by a reboot, would act at the next reboot of the console
     if (!is_done || !is_set) clear_reboot_reason(&session);
 
     i2csessionClose(&session);
@@ -617,11 +643,12 @@ static bool set_mariko_ums_reason(bool is_set) {
 }
 
 /**
- * @brief Restarts a Mariko into Hekate UMS, through the reboot reason kept by the RTC.
+ * @brief Restarts a Mariko into Hekate with a reboot reason kept by the RTC.
+ * @param reason Reboot reason Hekate acts on when it starts.
  * @return false if the request failed.
  */
-static bool reboot_mariko_to_ums(void) {
-    if (!set_mariko_ums_reason(true)) {
+static bool reboot_mariko_with_reason(u16 reason) {
+    if (!set_mariko_reboot_reason(reason)) {
         LOG_ERROR("The RTC did not keep the reboot reason");
         return false;
     }
@@ -629,15 +656,25 @@ static bool reboot_mariko_to_ums(void) {
     // The system shuts down cleanly, like the reboot of the HOME menu: the microSD is closed before the modchip starts Hekate
     if (platform_reboot()) return true;
 
-    set_mariko_ums_reason(false);
+    set_mariko_reboot_reason(REBOOT_REASON_NONE);
     return false;
 }
 
 bool platform_reboot_to_ums(void) {
-    if (platform_is_mariko()) return reboot_mariko_to_ums();
-    if (!load_hekate_payload() || !set_payload_ums() || !send_reboot_payload()) return false;
+    if (platform_is_mariko()) return reboot_mariko_with_reason(REBOOT_REASON_UMS);
 
-    return reboot_system();
+    return reboot_erista_with_config(0, false, HEKATE_EXTRA_UMS);
+}
+
+bool platform_reboot_to_hekate_entry(int index, bool is_in_ini_folder) {
+    if (!platform_is_mariko()) return reboot_erista_with_config(index, is_in_ini_folder, 0);
+
+    // The reboot reason keeps the entry on 4 bits
+    if (index < 1 || index > REBOOT_REASON_MAX_INDEX) return false;
+
+    u16 list = is_in_ini_folder ? 1 : 0;
+    u16 reason = REBOOT_REASON_ENTRY | (u16)(index << REBOOT_REASON_INDEX_SHIFT) | (u16)(list << REBOOT_REASON_LIST_SHIFT);
+    return reboot_mariko_with_reason(reason);
 }
 
 bool platform_open_system_sounds(char *path, size_t length) {

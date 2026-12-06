@@ -24,6 +24,14 @@
 #define GROUP_SPACING 10
 #define SEPARATOR_THICKNESS 1
 
+/** Tallest the list of choices gets before it scrolls; arrows beside the hints then tell what is hidden. */
+#define MAX_LIST_HEIGHT 330
+#define SCROLL_ARROW_SIZE 22
+#define SCROLL_ARROW_GAP 4
+
+/** Room kept around the list for the focus ring of the first and last visible choices. */
+#define LIST_FOCUS_MARGIN (ITEM_FOCUS_GAP + THEME_FOCUS_WIDTH)
+
 #define HEADER_IMAGE_SIZE 48
 #define HEADER_IMAGE_GAP 14
 #define SUBTITLE_FONT_SIZE 14
@@ -55,12 +63,21 @@ typedef struct {
 } DialogLayout;
 
 /**
+ * @brief Checks whether a choice has a subtitle, given by id or written by the caller.
+ * @param item Choice.
+ * @return true when it has a subtitle.
+ */
+static bool has_item_subtitle(const DialogItem *item) {
+    return item->custom_subtitle[0] != '\0' || item->subtitle != DIALOG_NO_TEXT;
+}
+
+/**
  * @brief Gets the height of a choice.
  * @param item Choice to measure.
  * @return Height of its row.
  */
 static float get_item_height(const DialogItem *item) {
-    return item->subtitle != DIALOG_NO_TEXT ? ITEM_WITH_SUBTITLE_HEIGHT : ITEM_HEIGHT;
+    return has_item_subtitle(item) ? ITEM_WITH_SUBTITLE_HEIGHT : ITEM_HEIGHT;
 }
 
 /**
@@ -84,6 +101,51 @@ static float get_space_above_item(const DialogContent *content, int index) {
     if (has_separator_above(content, index)) return GROUP_SPACING * 2 + SEPARATOR_THICKNESS;
 
     return ITEM_GAP;
+}
+
+/**
+ * @brief Gets the top of a choice, from the top of the list, scrolling left aside.
+ * @param content Content of the dialog.
+ * @param index Index of the choice.
+ * @return The distance, in pixels.
+ */
+static float get_item_top(const DialogContent *content, int index) {
+    float top = 0.0f;
+    for (int previous = 0; previous < index; previous++) top += get_space_above_item(content, previous) + get_item_height(&content->items[previous]);
+
+    return top + get_space_above_item(content, index);
+}
+
+/**
+ * @brief Gets the full height of the list of choices.
+ * @param content Content of the dialog.
+ * @return The height, 0 without choices.
+ */
+static float get_items_height(const DialogContent *content) {
+    if (content->item_count == 0) return 0.0f;
+
+    int last = content->item_count - 1;
+    return get_item_top(content, last) + get_item_height(&content->items[last]);
+}
+
+/**
+ * @brief Scrolls the list just enough for the focused choice and its focus ring to be in view.
+ * @param dialog Dialog with rendered texts.
+ */
+static void keep_focus_in_view(Dialog *dialog) {
+    const DialogContent *content = &dialog->content;
+    float max_scroll = get_items_height(content) - dialog->list_height;
+    if (max_scroll <= 0.0f || dialog->focused_index < 0) {
+        dialog->scroll = 0.0f;
+        return;
+    }
+
+    float top = get_item_top(content, dialog->focused_index) - LIST_FOCUS_MARGIN;
+    float bottom = top + get_item_height(&content->items[dialog->focused_index]) + LIST_FOCUS_MARGIN * 2;
+    if (top < dialog->scroll) dialog->scroll = top;
+    if (bottom > dialog->scroll + dialog->list_height) dialog->scroll = bottom - dialog->list_height;
+    if (dialog->scroll < 0.0f) dialog->scroll = 0.0f;
+    if (dialog->scroll > max_scroll) dialog->scroll = max_scroll;
 }
 
 /**
@@ -187,18 +249,21 @@ static void render_texts(Dialog *dialog, Skin *skin) {
         text_texture_set(&dialog->warning, renderer, skin_get_font(skin, WARNING_FONT_SIZE, false), content->warning, warning_width);
     }
 
-    float items_height = 0.0f;
     for (int index = 0; index < content->item_count; index++) {
         const DialogItem *item = &content->items[index];
         DialogItemTexts *texts = &dialog->item_texts[index];
-        text_texture_set(&texts->title, renderer, skin_get_font(skin, ITEM_TITLE_FONT_SIZE, true), i18n_get(item->title), 0);
+        const char *item_title = item->custom_title[0] != '\0' ? item->custom_title : i18n_get(item->title);
+        text_texture_set(&texts->title, renderer, skin_get_font(skin, ITEM_TITLE_FONT_SIZE, true), item_title, 0);
 
         text_texture_destroy(&texts->subtitle);
-        if (item->subtitle != DIALOG_NO_TEXT)
-            text_texture_set(&texts->subtitle, renderer, skin_get_font(skin, ITEM_SUBTITLE_FONT_SIZE, false), i18n_get(item->subtitle), 0);
-
-        items_height += get_space_above_item(content, index) + get_item_height(item);
+        if (has_item_subtitle(item)) {
+            const char *item_subtitle = item->custom_subtitle[0] != '\0' ? item->custom_subtitle : i18n_get(item->subtitle);
+            text_texture_set(&texts->subtitle, renderer, skin_get_font(skin, ITEM_SUBTITLE_FONT_SIZE, false), item_subtitle, 0);
+        }
     }
+
+    float items_height = get_items_height(content);
+    dialog->list_height = items_height > MAX_LIST_HEIGHT ? MAX_LIST_HEIGHT : items_height;
 
     TTF_Font *glyph_font = skin_get_font(skin, HINT_GLYPH_FONT_SIZE, true);
     TTF_Font *label_font = skin_get_font(skin, HINT_LABEL_FONT_SIZE, false);
@@ -218,7 +283,7 @@ static void render_texts(Dialog *dialog, Skin *skin) {
     float height = PADDING + get_header_height(dialog) + SECTION_GAP + HINT_GLYPH_SIZE + PADDING;
     if (has_message(dialog)) height += dialog->message.height + SECTION_GAP;
     if (content->warning[0] != '\0') height += get_warning_height(dialog) + SECTION_GAP;
-    if (content->item_count > 0) height += items_height + SECTION_GAP;
+    if (content->item_count > 0) height += dialog->list_height + SECTION_GAP;
 
     dialog->panel = (SDL_FRect){
         (SCREEN_WIDTH - content->width) / 2.0f,
@@ -240,6 +305,7 @@ static void move_focus(Dialog *dialog, int step) {
         if (!dialog->content.items[index].is_enabled) continue;
 
         dialog->focused_index = index;
+        keep_focus_in_view(dialog);
         sound_play(SOUND_EFFECT_LIST_FOCUS);
         return;
     }
@@ -303,11 +369,11 @@ static void draw_item(const Dialog *dialog, Skin *skin, const Theme *theme, int 
     }
 
     float block_height = texts->title.height;
-    if (item->subtitle != DIALOG_NO_TEXT) block_height += ITEM_SUBTITLE_GAP + texts->subtitle.height;
+    if (has_item_subtitle(item)) block_height += ITEM_SUBTITLE_GAP + texts->subtitle.height;
 
     float y = center_y - block_height / 2.0f;
     draw_text(skin->renderer, &texts->title, x, y, color);
-    if (item->subtitle != DIALOG_NO_TEXT)
+    if (has_item_subtitle(item))
         draw_text(skin->renderer, &texts->subtitle, x, y + texts->title.height + ITEM_SUBTITLE_GAP, theme->colors.text_secondary);
 
     if (item->is_checked) {
@@ -357,19 +423,40 @@ static void draw_warning(const Dialog *dialog, Skin *skin, const Theme *theme, S
     draw_text(skin->renderer, &dialog->warning, x + WARNING_ICON_SIZE + WARNING_ICON_GAP, y, theme->colors.warning);
 }
 
+/**
+ * @brief Draws arrows left of the hints, up when choices are hidden above, down when some are hidden below.
+ * @param dialog Dialog with a list that scrolls.
+ * @param skin Skin providing the icons.
+ * @param theme Theme providing the colors.
+ * @param layout Layout of the panel.
+ */
+static void draw_scroll_arrows(const Dialog *dialog, Skin *skin, const Theme *theme, DialogLayout layout) {
+    float x = dialog->panel.x + PADDING;
+    float y = layout.confirm_hint.y + (HINT_GLYPH_SIZE - SCROLL_ARROW_SIZE) / 2.0f;
+    float max_scroll = get_items_height(&dialog->content) - dialog->list_height;
+    SDL_Color shown = theme->colors.text_secondary;
+    SDL_Color hidden = theme->colors.line;
+
+    draw_icon(skin, ICON_CHEVRON_UP, SCROLL_ARROW_SIZE, x, y, dialog->scroll > 0.0f ? shown : hidden);
+    draw_icon(skin, ICON_CHEVRON_DOWN, SCROLL_ARROW_SIZE, x + SCROLL_ARROW_SIZE + SCROLL_ARROW_GAP, y, dialog->scroll < max_scroll ? shown : hidden);
+}
+
 void dialog_open(Dialog *dialog, Skin *skin, const DialogContent *content, int focused_index) {
     dialog_close(dialog);
 
     sound_play(SOUND_EFFECT_POPUP);
     dialog->is_open = true;
     dialog->content = *content;
+    dialog->scroll = 0.0f;
+    render_texts(dialog, skin);
+
     dialog->focused_index = content->item_count > 0 ? focused_index : -1;
     if (content->item_count > 0 && !content->items[focused_index].is_enabled) {
         dialog->focused_index = -1;
         move_focus(dialog, 1);
     }
 
-    render_texts(dialog, skin);
+    keep_focus_in_view(dialog);
 }
 
 void dialog_close(Dialog *dialog) {
@@ -392,7 +479,10 @@ void dialog_close(Dialog *dialog) {
 }
 
 void dialog_refresh_texts(Dialog *dialog, Skin *skin) {
-    if (dialog->is_open) render_texts(dialog, skin);
+    if (!dialog->is_open) return;
+
+    render_texts(dialog, skin);
+    keep_focus_in_view(dialog);
 }
 
 DialogResult dialog_handle_actions(Dialog *dialog, uint32_t actions) {
@@ -426,18 +516,17 @@ DialogResult dialog_handle_tap(Dialog *dialog, float x, float y) {
     // Touching outside the panel dismisses it, like B
     if (!SDL_PointInFRect(&point, &dialog->panel)) return play_result(DIALOG_RESULT_CANCELLED);
 
-    float row_y = layout.items_top;
+    // Choices scrolled out of the list cannot be touched
+    if (y < layout.items_top || y >= layout.items_top + dialog->list_height) return DIALOG_RESULT_NONE;
+
     for (int index = 0; index < dialog->content.item_count; index++) {
         const DialogItem *item = &dialog->content.items[index];
-        float height = get_item_height(item);
-        row_y += get_space_above_item(&dialog->content, index);
-        SDL_FRect row = { dialog->panel.x + PADDING, row_y, dialog->panel.w - PADDING * 2, height };
+        float row_y = layout.items_top + get_item_top(&dialog->content, index) - dialog->scroll;
+        SDL_FRect row = { dialog->panel.x + PADDING, row_y, dialog->panel.w - PADDING * 2, get_item_height(item) };
         if (item->is_enabled && SDL_PointInFRect(&point, &row)) {
             dialog->focused_index = index;
             return play_result(DIALOG_RESULT_CONFIRMED);
         }
-
-        row_y += height;
     }
 
     return DIALOG_RESULT_NONE;
@@ -460,16 +549,33 @@ void dialog_draw(const Dialog *dialog, Skin *skin, const Theme *theme) {
     if (has_message(dialog)) draw_text(skin->renderer, &dialog->message, x, layout.message_top, theme->colors.text_primary);
     if (dialog->content.warning[0] != '\0') draw_warning(dialog, skin, theme, layout.warning);
 
-    float row_y = layout.items_top;
+    // A list taller than its room is cut to it, with space left for the focus ring
+    bool is_scrolling = get_items_height(&dialog->content) > dialog->list_height;
+    if (is_scrolling) {
+        SDL_Rect clip = {
+            (int)dialog->panel.x,
+            (int)(layout.items_top - LIST_FOCUS_MARGIN),
+            (int)dialog->panel.w,
+            (int)(dialog->list_height + LIST_FOCUS_MARGIN * 2),
+        };
+        SDL_RenderSetClipRect(skin->renderer, &clip);
+    }
+
     float row_width = dialog->panel.w - PADDING * 2;
     for (int index = 0; index < dialog->content.item_count; index++) {
-        if (has_separator_above(&dialog->content, index))
-            draw_rect(skin->renderer, (SDL_FRect){ x, row_y + GROUP_SPACING, row_width, SEPARATOR_THICKNESS }, theme->colors.line);
+        float row_y = layout.items_top + get_item_top(&dialog->content, index) - dialog->scroll;
+        if (has_separator_above(&dialog->content, index)) {
+            float separator_y = row_y - GROUP_SPACING - SEPARATOR_THICKNESS;
+            draw_rect(skin->renderer, (SDL_FRect){ x, separator_y, row_width, SEPARATOR_THICKNESS }, theme->colors.line);
+        }
 
-        row_y += get_space_above_item(&dialog->content, index);
         float height = get_item_height(&dialog->content.items[index]);
         draw_item(dialog, skin, theme, index, (SDL_FRect){ x, row_y, row_width, height });
-        row_y += height;
+    }
+
+    if (is_scrolling) {
+        SDL_RenderSetClipRect(skin->renderer, NULL);
+        draw_scroll_arrows(dialog, skin, theme, layout);
     }
 
     draw_hint(skin, theme, layout.confirm_hint, &dialog->confirm_glyph, &dialog->confirm_label);

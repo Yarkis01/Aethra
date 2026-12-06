@@ -137,7 +137,7 @@ const char *const LANG_EN[STR_COUNT] = {
     [STR_POWER_RESTART] = "Restart",
     [STR_POWER_RESTART_HINT] = "Starts Atmosphère again",
     [STR_POWER_HEKATE] = "Restart to Hekate",
-    [STR_POWER_HEKATE_HINT] = "Opens the Hekate menu",
+    [STR_POWER_HEKATE_HINT] = "Its menu or a boot entry",
     [STR_POWER_HEKATE_MISSING] = "Hekate not found on the microSD",
     [STR_HOMEBREW_FAVORITES] = "Favorites",
     [STR_HOMEBREW_ALL] = "All",
@@ -158,4 +158,7 @@ const char *const LANG_EN[STR_COUNT] = {
     [STR_UMS_CONFIRM_TITLE] = "Open the microSD on the PC?",
     [STR_UMS_CONFIRM_MESSAGE] = "The console restarts into Hekate.\nPlug it into the PC with a USB cable: the microSD shows up as a drive.\nWhen you are done, eject it on the PC, then launch Atmosphère from Hekate.",
     [STR_UMS_CONFIRM_WARNING] = "Always eject the microSD before unplugging the cable, or files may be damaged.",
+    [STR_HEKATE_MENU] = "Hekate menu",
+    [STR_HEKATE_MENU_HINT] = "Choose on the console",
+    [STR_HEKATE_ENTRY_UNREACHABLE] = "Out of reach on Mariko",
 };

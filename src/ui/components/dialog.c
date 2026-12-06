@@ -21,6 +21,9 @@
 #define ITEM_CHECK_SIZE 20
 #define ITEM_FOCUS_GAP 3
 
+#define GROUP_SPACING 10
+#define SEPARATOR_THICKNESS 1
+
 #define HEADER_IMAGE_SIZE 48
 #define HEADER_IMAGE_GAP 14
 #define SUBTITLE_FONT_SIZE 14
@@ -58,6 +61,29 @@ typedef struct {
  */
 static float get_item_height(const DialogItem *item) {
     return item->subtitle != DIALOG_NO_TEXT ? ITEM_WITH_SUBTITLE_HEIGHT : ITEM_HEIGHT;
+}
+
+/**
+ * @brief Checks whether a separator is drawn above a choice.
+ * @param content Content of the dialog.
+ * @param index Index of the choice.
+ * @return true when the choice starts a group, after another one.
+ */
+static bool has_separator_above(const DialogContent *content, int index) {
+    return index > 0 && content->items[index].is_group_start;
+}
+
+/**
+ * @brief Gets the space between a choice and the one above it, separator included.
+ * @param content Content of the dialog.
+ * @param index Index of the choice.
+ * @return The space, 0 for the first choice.
+ */
+static float get_space_above_item(const DialogContent *content, int index) {
+    if (index == 0) return 0.0f;
+    if (has_separator_above(content, index)) return GROUP_SPACING * 2 + SEPARATOR_THICKNESS;
+
+    return ITEM_GAP;
 }
 
 /**
@@ -171,7 +197,7 @@ static void render_texts(Dialog *dialog, Skin *skin) {
         if (item->subtitle != DIALOG_NO_TEXT)
             text_texture_set(&texts->subtitle, renderer, skin_get_font(skin, ITEM_SUBTITLE_FONT_SIZE, false), i18n_get(item->subtitle), 0);
 
-        items_height += get_item_height(item) + (index > 0 ? ITEM_GAP : 0);
+        items_height += get_space_above_item(content, index) + get_item_height(item);
     }
 
     TTF_Font *glyph_font = skin_get_font(skin, HINT_GLYPH_FONT_SIZE, true);
@@ -266,7 +292,9 @@ static void draw_item(const Dialog *dialog, Skin *skin, const Theme *theme, int 
         draw_focus_ring(skin, rect, THEME_RADIUS_INNER, ITEM_FOCUS_GAP, theme->colors.accent);
     }
 
-    SDL_Color color = item->is_enabled ? theme->colors.text_primary : theme->colors.text_secondary;
+    SDL_Color color = item->is_destructive ? theme->colors.danger : theme->colors.text_primary;
+    if (!item->is_enabled) color = theme->colors.text_secondary;
+
     float center_y = rect.y + rect.h / 2.0f;
     float x = rect.x + ITEM_PADDING;
     if (item->icon != DIALOG_NO_ICON) {
@@ -402,13 +430,14 @@ DialogResult dialog_handle_tap(Dialog *dialog, float x, float y) {
     for (int index = 0; index < dialog->content.item_count; index++) {
         const DialogItem *item = &dialog->content.items[index];
         float height = get_item_height(item);
+        row_y += get_space_above_item(&dialog->content, index);
         SDL_FRect row = { dialog->panel.x + PADDING, row_y, dialog->panel.w - PADDING * 2, height };
         if (item->is_enabled && SDL_PointInFRect(&point, &row)) {
             dialog->focused_index = index;
             return play_result(DIALOG_RESULT_CONFIRMED);
         }
 
-        row_y += height + ITEM_GAP;
+        row_y += height;
     }
 
     return DIALOG_RESULT_NONE;
@@ -432,11 +461,15 @@ void dialog_draw(const Dialog *dialog, Skin *skin, const Theme *theme) {
     if (dialog->content.warning[0] != '\0') draw_warning(dialog, skin, theme, layout.warning);
 
     float row_y = layout.items_top;
+    float row_width = dialog->panel.w - PADDING * 2;
     for (int index = 0; index < dialog->content.item_count; index++) {
+        if (has_separator_above(&dialog->content, index))
+            draw_rect(skin->renderer, (SDL_FRect){ x, row_y + GROUP_SPACING, row_width, SEPARATOR_THICKNESS }, theme->colors.line);
+
+        row_y += get_space_above_item(&dialog->content, index);
         float height = get_item_height(&dialog->content.items[index]);
-        SDL_FRect row = { x, row_y, dialog->panel.w - PADDING * 2, height };
-        draw_item(dialog, skin, theme, index, row);
-        row_y += height + ITEM_GAP;
+        draw_item(dialog, skin, theme, index, (SDL_FRect){ x, row_y, row_width, height });
+        row_y += height;
     }
 
     draw_hint(skin, theme, layout.confirm_hint, &dialog->confirm_glyph, &dialog->confirm_label);

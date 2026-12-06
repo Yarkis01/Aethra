@@ -33,6 +33,10 @@ typedef struct {
     bool is_enabled;
     /** Marks the current value of a setting with a check. */
     bool is_checked;
+    /** Starts a new group: a separator line is drawn above the choice. Ignored on the first choice. */
+    bool is_group_start;
+    /** Marks a choice that destroys data: drawn in the danger color. */
+    bool is_destructive;
 } DialogItem;
 
 /**

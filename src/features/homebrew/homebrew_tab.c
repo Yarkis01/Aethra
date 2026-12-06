@@ -79,6 +79,10 @@
 #define ICONS_PER_FRAME 2
 #define SCROLL_SPEED 14.0f
 #define SCALE_SPEED 18.0f
+/** Speed at which the tiles slide into the gap left by a deleted homebrew. */
+#define REFLOW_SPEED 12.0f
+/** Share of the disintegration over which the name of the deleted homebrew fades out. */
+#define DISSOLVE_NAME_FADE 0.4f
 /** Spring of the focus outline: stiff enough to keep up, damped a little less than critically, so that it overshoots a touch. */
 #define FOCUS_STIFFNESS 420.0f
 #define FOCUS_DAMPING 30.0f
@@ -104,8 +108,9 @@ static const SDL_Color MONOGRAM_COLORS[] = {
 typedef enum {
     MENU_CHOICE_LAUNCH,
     MENU_CHOICE_FAVORITE,
-    MENU_CHOICE_FORWARDER,
     MENU_CHOICE_HIDE,
+    MENU_CHOICE_FORWARDER,
+    MENU_CHOICE_DELETE,
     MENU_CHOICE_COUNT
 } MenuChoice;
 
@@ -702,6 +707,141 @@ static void toggle_focused_hidden(HomebrewTab *tab, TabContext *context) {
 }
 
 /**
+ * @brief Opens the confirmation before deleting the focused homebrew from the microSD.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void open_delete_confirmation(HomebrewTab *tab, TabContext *context) {
+    const HomebrewTile *tile = &tab->tiles[tab->focused_index];
+    const HomebrewApp *app = get_app(tab, tile);
+    DialogContent content = {
+        .title = DIALOG_NO_TEXT,
+        .message = STR_DELETE_CONFIRM_MESSAGE,
+        .confirm_label = STR_DIALOG_DELETE,
+        .cancel_label = STR_DIALOG_CANCEL,
+        .width = CONFIRM_WIDTH,
+        .header_image = tile->icon,
+    };
+    snprintf(content.custom_title, sizeof(content.custom_title), i18n_get(STR_DELETE_CONFIRM_TITLE), app->name);
+    snprintf(content.subtitle, sizeof(content.subtitle), "%s", app->display_path);
+    snprintf(content.warning, sizeof(content.warning), "%s", i18n_get(STR_DELETE_WARNING));
+
+    tab->dialog_kind = HOMEBREW_DIALOG_DELETE_CONFIRM;
+    dialog_open(&tab->menu, context->skin, &content, 0);
+}
+
+/**
+ * @brief Takes a tile out of the grid and releases its textures; the homebrew stays in the library.
+ * @param tab Tab.
+ * @param index Tile to take out.
+ */
+static void remove_tile(HomebrewTab *tab, int index) {
+    HomebrewTile *tile = &tab->tiles[index];
+    if (tile->icon != NULL) SDL_DestroyTexture(tile->icon);
+    text_texture_destroy(&tile->name);
+    text_texture_destroy(&tile->monogram);
+
+    memmove(tile, tile + 1, sizeof(HomebrewTile) * (size_t)(tab->tile_count - index - 1));
+    tab->tile_count--;
+    // The icons still to load moved back by one place
+    if (tab->next_icon_index > index) tab->next_icon_index--;
+}
+
+/**
+ * @brief Forgets a homebrew in the favorites and in the hidden list, so that no stale path is kept.
+ * @param tile Tile of the homebrew.
+ * @param settings Settings holding both lists.
+ * @param path Path of the homebrew.
+ */
+static void forget_in_settings(const HomebrewTile *tile, Settings *settings, const char *path) {
+    if (tile->is_favorite) settings_toggle_favorite(settings, path);
+    if (tile->is_hidden) settings_toggle_hidden(settings, path);
+}
+
+/**
+ * @brief Takes the deleted homebrew out of the grid, once it has disintegrated.
+ *
+ * The focus goes to the next homebrew of the group, like when hiding one, and the other tiles slide into the gap.
+ *
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void remove_deleted_tile(HomebrewTab *tab, TabContext *context) {
+    int index = find_tile(tab, tab->dissolving_app_index);
+    tab->dissolving_app_index = -1;
+    if (index < 0) return;
+
+    // Where each homebrew stands before the grid closes the gap, so that it can slide from there
+    static SDL_FPoint previous_by_app[HOMEBREW_MAX_APPS];
+    GridLayout layout;
+    compute_layout(tab, &layout);
+    for (int tile = 0; tile < tab->tile_count; tile++) previous_by_app[tab->tiles[tile].app_index] = layout.tiles[tile];
+
+    // Looked for before the removal, among the homebrews of the group it leaves
+    int neighbour = find_group_neighbour(tab, index);
+    remove_tile(tab, index);
+    sort_tiles(tab);
+
+    if (neighbour >= 0) tab->focused_index = find_tile(tab, neighbour);
+    else tab->focused_index = get_shown_count(tab) > 0 ? 0 : tab->tile_count;
+
+    compute_layout(tab, &layout);
+    for (int tile = 0; tile < tab->tile_count; tile++) {
+        HomebrewTile *moved = &tab->tiles[tile];
+        SDL_FPoint previous = previous_by_app[moved->app_index];
+        moved->offset_x += previous.x - layout.tiles[tile].x;
+        moved->offset_y += previous.y - layout.tiles[tile].y;
+    }
+
+    render_headers(tab, context->skin);
+    render_details(tab, context->skin);
+    follow_focus(tab);
+}
+
+static SDL_FRect get_scaled_square(float x, float y, float scale);
+static SDL_Texture *create_tile_snapshot(const HomebrewTile *tile, Skin *skin);
+
+/**
+ * @brief Makes the focused tile crumble to dust; it leaves the grid once the effect is over.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void start_dissolve(HomebrewTab *tab, TabContext *context) {
+    const HomebrewTile *tile = &tab->tiles[tab->focused_index];
+    tab->dissolving_app_index = tile->app_index;
+    SDL_Texture *snapshot = context->settings->is_animations_enabled ? create_tile_snapshot(tile, context->skin) : NULL;
+    if (snapshot == NULL) {
+        remove_deleted_tile(tab, context);
+        return;
+    }
+
+    GridLayout layout;
+    compute_layout(tab, &layout);
+    SDL_FPoint position = layout.tiles[tab->focused_index];
+    dissolve_start(&tab->dissolve, snapshot, get_scaled_square(position.x, position.y, tile->scale));
+}
+
+/**
+ * @brief Deletes the focused homebrew from the microSD, then makes its tile disintegrate.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void delete_focused(HomebrewTab *tab, TabContext *context) {
+    const HomebrewTile *tile = &tab->tiles[tab->focused_index];
+    const HomebrewApp *app = get_app(tab, tile);
+    if (!homebrew_library_delete_app(app)) {
+        sound_play(SOUND_EFFECT_ERROR);
+        char message[DIALOG_TEXT_LENGTH];
+        snprintf(message, sizeof(message), i18n_get(STR_DELETE_FAILED_MESSAGE), app->name);
+        open_information(tab, context, STR_DELETE_FAILED_TITLE, message, STR_DIALOG_OK);
+        return;
+    }
+
+    forget_in_settings(tile, context->settings, app->display_path);
+    start_dissolve(tab, context);
+}
+
+/**
  * @brief Unfolds the section of the hidden homebrews, or folds it.
  * @param tab Tab.
  */
@@ -729,27 +869,40 @@ static void open_menu(HomebrewTab *tab, TabContext *context) {
         .cancel_label = STR_DIALOG_CANCEL,
         .width = MENU_WIDTH,
     };
-    content.items[MENU_CHOICE_LAUNCH] = (DialogItem){ ICON_PLAY, STR_HINT_LAUNCH, DIALOG_NO_TEXT, true, false };
-    content.items[MENU_CHOICE_FAVORITE] = (DialogItem){
-        ICON_STAR,
-        is_favorite ? STR_HINT_REMOVE_FAVORITE : STR_HINT_ADD_FAVORITE,
-        DIALOG_NO_TEXT,
-        true,
-        false,
+    // Groups: launch, then organizing the grid, then the system, then what cannot be undone
+    content.items[MENU_CHOICE_LAUNCH] = (DialogItem){
+        .icon = ICON_PLAY,
+        .title = STR_HINT_LAUNCH,
+        .subtitle = DIALOG_NO_TEXT,
+        .is_enabled = true,
     };
-    content.items[MENU_CHOICE_FORWARDER] = (DialogItem){
-        ICON_ADD_TO_HOME,
-        STR_HINT_INSTALL_FORWARDER,
-        STR_FORWARDER_MENU_SUBTITLE,
-        can_install_forwarder(app),
-        false,
+    content.items[MENU_CHOICE_FAVORITE] = (DialogItem){
+        .icon = ICON_STAR,
+        .title = is_favorite ? STR_HINT_REMOVE_FAVORITE : STR_HINT_ADD_FAVORITE,
+        .subtitle = DIALOG_NO_TEXT,
+        .is_enabled = true,
+        .is_group_start = true,
     };
     content.items[MENU_CHOICE_HIDE] = (DialogItem){
-        tile->is_hidden ? ICON_EYE : ICON_EYE_OFF,
-        tile->is_hidden ? STR_HINT_UNHIDE : STR_HINT_HIDE,
-        DIALOG_NO_TEXT,
-        true,
-        false,
+        .icon = tile->is_hidden ? ICON_EYE : ICON_EYE_OFF,
+        .title = tile->is_hidden ? STR_HINT_UNHIDE : STR_HINT_HIDE,
+        .subtitle = DIALOG_NO_TEXT,
+        .is_enabled = true,
+    };
+    content.items[MENU_CHOICE_FORWARDER] = (DialogItem){
+        .icon = ICON_ADD_TO_HOME,
+        .title = STR_HINT_INSTALL_FORWARDER,
+        .subtitle = STR_FORWARDER_MENU_SUBTITLE,
+        .is_enabled = can_install_forwarder(app),
+        .is_group_start = true,
+    };
+    content.items[MENU_CHOICE_DELETE] = (DialogItem){
+        .icon = ICON_TRASH,
+        .title = STR_HINT_DELETE,
+        .subtitle = DIALOG_NO_TEXT,
+        .is_enabled = !is_self(app),
+        .is_group_start = true,
+        .is_destructive = true,
     };
     snprintf(content.custom_title, sizeof(content.custom_title), "%s", app->name);
     if (app->version[0] != '\0') snprintf(content.subtitle, sizeof(content.subtitle), i18n_get(STR_HOMEBREW_VERSION_LINE), app->version);
@@ -784,10 +937,16 @@ static TabRequest handle_menu_result(HomebrewTab *tab, TabContext *context, Dial
         return TAB_REQUEST_NONE;
     }
 
+    if (kind == HOMEBREW_DIALOG_DELETE_CONFIRM) {
+        delete_focused(tab, context);
+        return TAB_REQUEST_NONE;
+    }
+
     if (choice == MENU_CHOICE_LAUNCH) return launch_focused(tab, context);
     if (choice == MENU_CHOICE_FORWARDER) open_forwarder_confirmation(tab, context);
     if (choice == MENU_CHOICE_FAVORITE) toggle_focused_favorite(tab, context);
     if (choice == MENU_CHOICE_HIDE) toggle_focused_hidden(tab, context);
+    if (choice == MENU_CHOICE_DELETE) open_delete_confirmation(tab, context);
     return TAB_REQUEST_NONE;
 }
 
@@ -903,6 +1062,32 @@ static void draw_icon_square(const HomebrewTile *tile, Skin *skin, SDL_FRect rec
 }
 
 /**
+ * @brief Draws a tile, icon or colored initials, into a texture of its own, so that it can crumble.
+ * @param tile Tile to draw.
+ * @param skin Skin providing the renderer and the shapes.
+ * @return The texture, or NULL when the renderer cannot draw into one. Must be destroyed with SDL_DestroyTexture().
+ */
+static SDL_Texture *create_tile_snapshot(const HomebrewTile *tile, Skin *skin) {
+    SDL_Renderer *renderer = skin->renderer;
+    SDL_Texture *snapshot = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, ICON_TEXTURE_SIZE, ICON_TEXTURE_SIZE);
+    if (snapshot == NULL) return NULL;
+
+    SDL_Texture *previous_target = SDL_GetRenderTarget(renderer);
+    if (SDL_SetRenderTarget(renderer, snapshot) != 0) {
+        SDL_DestroyTexture(snapshot);
+        return NULL;
+    }
+
+    SDL_SetTextureBlendMode(snapshot, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+    SDL_RenderClear(renderer);
+    SDL_FRect square = { 0.0f, 0.0f, ICON_TEXTURE_SIZE, ICON_TEXTURE_SIZE };
+    draw_icon_square(tile, skin, square, ICON_TEXTURE_RADIUS, &tile->monogram, 1.0f);
+    SDL_SetRenderTarget(renderer, previous_target);
+    return snapshot;
+}
+
+/**
  * @brief Draws the strip of the focused homebrew: icon, name and author on the left, version, size and path on the right.
  * @param tab Tab.
  * @param skin Skin providing the shapes.
@@ -945,6 +1130,29 @@ static void draw_details(const HomebrewTab *tab, Skin *skin, const Theme *theme)
 }
 
 /**
+ * @brief Draws the focus outline, sliding from the previous focus to the new one.
+ * @param tab Tab.
+ * @param skin Skin providing the shapes.
+ * @param theme Theme providing the colors.
+ * @param origin_y Top of the grid on screen, scroll included.
+ */
+static void draw_focus_outline(const HomebrewTab *tab, Skin *skin, const Theme *theme, float origin_y) {
+    if (is_hidden_header_focused(tab)) {
+        // Around the title of the hidden section, the outline takes its shape
+        SDL_FRect header = get_hidden_header_rect(tab, tab->focus_y + origin_y);
+        header.x = tab->focus_x - HIDDEN_FOCUS_PADDING_X;
+        header.y -= HIDDEN_FOCUS_PADDING_Y;
+        header.w += HIDDEN_FOCUS_PADDING_X * 2;
+        header.h += HIDDEN_FOCUS_PADDING_Y * 2;
+        draw_focus_ring(skin, header, THEME_RADIUS_SMALL, FOCUS_GAP, theme->colors.accent);
+        return;
+    }
+
+    SDL_FRect outline = get_scaled_square(tab->focus_x, tab->focus_y + origin_y, FOCUS_SCALE);
+    draw_focus_ring(skin, outline, ICON_TEXTURE_RADIUS, FOCUS_GAP, theme->colors.accent);
+}
+
+/**
  * @brief Tells what to say when the microSD holds no homebrew.
  * @param tab Tab.
  * @param skin Skin providing the fonts.
@@ -961,6 +1169,7 @@ static void draw_empty_state(const HomebrewTab *tab, Skin *skin, const Theme *th
 
 void homebrew_tab_init(HomebrewTab *tab, TabContext *context) {
     *tab = (HomebrewTab){ 0 };
+    tab->dissolving_app_index = -1;
     Uint32 scan_start = SDL_GetTicks();
     if (!homebrew_library_scan(&tab->library, i18n_get_language())) LOG_WARN("The homebrew folder cannot be read");
 
@@ -991,6 +1200,7 @@ void homebrew_tab_init(HomebrewTab *tab, TabContext *context) {
 
 void homebrew_tab_destroy(HomebrewTab *tab) {
     dialog_close(&tab->menu);
+    dissolve_stop(&tab->dissolve);
     icon_picker_close(&tab->icon_picker);
     forwarder_page_close(&tab->forwarder_page);
     for (int index = 0; index < tab->tile_count; index++) {
@@ -1058,14 +1268,22 @@ void homebrew_tab_update(HomebrewTab *tab, TabContext *context, float delta_time
         loaded++;
     }
 
+    if (tab->dissolve.is_running) {
+        dissolve_update(&tab->dissolve, delta_time);
+        if (!tab->dissolve.is_running) remove_deleted_tile(tab, context);
+    }
+
     if (tab->tile_count == 0) return;
 
     bool is_animated = context->settings->is_animations_enabled;
     float scale_factor = is_animated ? math_smooth_factor(SCALE_SPEED, delta_time) : 1.0f;
+    float reflow_factor = is_animated ? math_smooth_factor(REFLOW_SPEED, delta_time) : 1.0f;
     for (int index = 0; index < tab->tile_count; index++) {
         HomebrewTile *tile = &tab->tiles[index];
         float target = index == tab->focused_index ? FOCUS_SCALE : 1.0f;
         tile->scale = math_lerp(tile->scale, target, scale_factor);
+        tile->offset_x = math_lerp(tile->offset_x, 0.0f, reflow_factor);
+        tile->offset_y = math_lerp(tile->offset_y, 0.0f, reflow_factor);
     }
 
     GridLayout layout;
@@ -1129,7 +1347,8 @@ TabRequest homebrew_tab_handle_actions(HomebrewTab *tab, TabContext *context, ui
         return TAB_REQUEST_NONE;
     }
 
-    if (tab->tile_count == 0) return TAB_REQUEST_NONE;
+    // The grid waits for the deleted homebrew to be gone
+    if (tab->tile_count == 0 || tab->dissolve.is_running) return TAB_REQUEST_NONE;
 
     Skin *skin = context->skin;
     if (actions & (1u << ACTION_LEFT)) move_focus(tab, skin, find_reading_neighbour(tab, -1));
@@ -1159,7 +1378,8 @@ TabRequest homebrew_tab_handle_tap(HomebrewTab *tab, TabContext *context, float 
         return TAB_REQUEST_NONE;
     }
 
-    if (tab->tile_count == 0 || y < LAYOUT_CONTENT_TOP || y > LAYOUT_CONTENT_TOP + GRID_AREA_HEIGHT) return TAB_REQUEST_NONE;
+    if (tab->tile_count == 0 || tab->dissolve.is_running) return TAB_REQUEST_NONE;
+    if (y < LAYOUT_CONTENT_TOP || y > LAYOUT_CONTENT_TOP + GRID_AREA_HEIGHT) return TAB_REQUEST_NONE;
 
     GridLayout layout;
     compute_layout(tab, &layout);
@@ -1246,15 +1466,18 @@ void homebrew_tab_draw(const HomebrewTab *tab, TabContext *context) {
     for (int index = 0; index < tab->tile_count; index++) {
         if (!is_focusable(tab, index)) continue;
 
-        float x = layout.tiles[index].x;
-        float y = layout.tiles[index].y + origin_y;
+        const HomebrewTile *tile = &tab->tiles[index];
+        float x = layout.tiles[index].x + tile->offset_x;
+        float y = layout.tiles[index].y + tile->offset_y + origin_y;
         if (y > LAYOUT_CONTENT_TOP + GRID_AREA_HEIGHT || y + ROW_HEIGHT < LAYOUT_CONTENT_TOP) continue;
 
-        const HomebrewTile *tile = &tab->tiles[index];
         bool is_focused = index == tab->focused_index;
         float opacity = tile->is_hidden && !is_focused ? HIDDEN_OPACITY : 1.0f;
+        bool is_dissolving = tab->dissolve.is_running && tile->app_index == tab->dissolving_app_index;
         int radius = (int)(THEME_RADIUS_ICON * tile->scale + 0.5f);
-        draw_icon_square(tile, skin, get_scaled_square(x, y, tile->scale), radius, &tile->monogram, opacity);
+        // The icon of a deleted homebrew is drawn by its fragments, its name fades out
+        if (is_dissolving) opacity *= 1.0f - math_clamp(dissolve_get_progress(&tab->dissolve) / DISSOLVE_NAME_FADE, 0.0f, 1.0f);
+        else draw_icon_square(tile, skin, get_scaled_square(x, y, tile->scale), radius, &tile->monogram, opacity);
 
         // The name moves down with the bottom of the grown icon
         float name_y = y + CELL_SIZE * (1.0f + tile->scale) / 2.0f + NAME_GAP;
@@ -1262,19 +1485,10 @@ void homebrew_tab_draw(const HomebrewTab *tab, TabContext *context) {
         draw_text(skin->renderer, &tile->name, x, name_y, draw_fade(name_color, opacity));
     }
 
-    // The outline is drawn last, sliding over the tiles from the previous focus to the new one
-    if (is_hidden_header_focused(tab)) {
-        // Around the title of the hidden section, the outline takes its shape
-        SDL_FRect header = get_hidden_header_rect(tab, tab->focus_y + origin_y);
-        header.x = tab->focus_x - HIDDEN_FOCUS_PADDING_X;
-        header.y -= HIDDEN_FOCUS_PADDING_Y;
-        header.w += HIDDEN_FOCUS_PADDING_X * 2;
-        header.h += HIDDEN_FOCUS_PADDING_Y * 2;
-        draw_focus_ring(skin, header, THEME_RADIUS_SMALL, FOCUS_GAP, theme->colors.accent);
-    } else {
-        SDL_FRect outline = get_scaled_square(tab->focus_x, tab->focus_y + origin_y, FOCUS_SCALE);
-        draw_focus_ring(skin, outline, ICON_TEXTURE_RADIUS, FOCUS_GAP, theme->colors.accent);
-    }
+    dissolve_draw(&tab->dissolve, skin->renderer, 0.0f, origin_y);
+
+    // The outline is drawn last, sliding over the tiles; it waits for a deleted homebrew to be gone
+    if (!tab->dissolve.is_running) draw_focus_outline(tab, skin, theme, origin_y);
 
     SDL_RenderSetClipRect(skin->renderer, NULL);
     draw_details(tab, skin, theme);

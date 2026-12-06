@@ -12,6 +12,7 @@
 #include "features/homebrew/icon_picker.h"
 #include "ui/components/dialog.h"
 #include "ui/components/footer.h"
+#include "ui/dissolve.h"
 #include "ui/text_texture.h"
 
 /**
@@ -32,6 +33,9 @@ typedef struct {
     SDL_Color color;
     /** Size of the tile, 1 at rest, growing while it has the focus. */
     float scale;
+    /** Gap between where the tile is drawn and its place in the grid, shrinking to 0 so that it slides there. */
+    float offset_x;
+    float offset_y;
 } HomebrewTile;
 
 /**
@@ -54,6 +58,7 @@ typedef struct {
 typedef enum {
     HOMEBREW_DIALOG_MENU,
     HOMEBREW_DIALOG_FORWARDER_CONFIRM,
+    HOMEBREW_DIALOG_DELETE_CONFIRM,
     /** A dialog that only informs, such as the result of an install. */
     HOMEBREW_DIALOG_INFORMATION,
 } HomebrewDialogKind;
@@ -85,6 +90,10 @@ typedef struct {
     bool is_focus_placed;
     /** Next tile whose icon is loaded; icons load a few per frame so that the tab opens at once. */
     int next_icon_index;
+    /** Disintegration of a deleted homebrew, which leaves the grid once it is over. */
+    Dissolve dissolve;
+    /** Index in the library of the homebrew that disintegrates, -1 for none. */
+    int dissolving_app_index;
     /** Options of the focused homebrew, opened with X. */
     Dialog menu;
     HomebrewDialogKind dialog_kind;

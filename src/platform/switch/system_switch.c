@@ -401,6 +401,15 @@ bool platform_read_console_space(uint64_t *total, uint64_t *free_space) {
     return read_storage_space(NcmStorageId_BuiltInUser, total, free_space);
 }
 
+bool platform_open_wifi_settings(void) {
+    // The library applet of the system that searches the networks and connects to one
+    LibAppletArgs args;
+    libappletArgsCreate(&args, 0);
+    Result result = libappletLaunch(AppletId_LibraryAppletNetConnect, &args, NULL, 0, NULL, 0, NULL);
+    if (R_FAILED(result)) LOG_ERROR("Network: cannot open the Wi-Fi settings (0x%X)", result);
+    return R_SUCCEEDED(result);
+}
+
 void platform_read_network(SystemInfo *info) {
     info->is_internet_connected = false;
     info->wifi_bars = 0;

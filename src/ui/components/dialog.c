@@ -61,6 +61,15 @@
 #define HINT_GAP 24
 #define HINT_TOUCH_PADDING 10
 
+// Alert layout
+#define ALERT_PADDING_TOP 32
+#define ALERT_CIRCLE_SIZE 64
+#define ALERT_ICON_SIZE 32
+#define ALERT_CIRCLE_GAP 16
+#define ALERT_TITLE_FONT_SIZE 24
+#define ALERT_ITEM_ICON_SIZE 22
+#define ALERT_ITEM_ICON_GAP 12
+
 /**
  * @brief Positions of the parts of the panel, derived from the rendered texts.
  */
@@ -183,6 +192,8 @@ static bool has_message(const Dialog *dialog) {
  * @return The height, in pixels.
  */
 static float get_header_height(const Dialog *dialog) {
+    if (dialog->content.is_alert) return ALERT_CIRCLE_SIZE + ALERT_CIRCLE_GAP + dialog->title.height;
+
     float height = dialog->title.height;
     if (dialog->content.subtitle[0] != '\0') height += SUBTITLE_GAP + dialog->subtitle.height;
     if (dialog->content.header_image != NULL && height < HEADER_IMAGE_SIZE) height = HEADER_IMAGE_SIZE;
@@ -202,13 +213,22 @@ static float get_warning_height(const Dialog *dialog) {
 }
 
 /**
+ * @brief Gets the space above the header, larger above the circle of an alert.
+ * @param dialog Dialog.
+ * @return The space, in pixels.
+ */
+static float get_top_padding(const Dialog *dialog) {
+    return dialog->content.is_alert ? ALERT_PADDING_TOP : PADDING;
+}
+
+/**
  * @brief Computes where the message, the choices, the warning and the hints sit in the panel.
  * @param dialog Dialog with rendered texts.
  * @return The layout.
  */
 static DialogLayout compute_layout(const Dialog *dialog) {
     DialogLayout layout;
-    float y = dialog->panel.y + PADDING + get_header_height(dialog) + SECTION_GAP;
+    float y = dialog->panel.y + get_top_padding(dialog) + get_header_height(dialog) + SECTION_GAP;
     layout.message_top = y;
     if (has_message(dialog)) y += dialog->message.height + SECTION_GAP;
 
@@ -242,7 +262,8 @@ static void render_texts(Dialog *dialog, Skin *skin) {
     int header_width = content->header_image != NULL ? text_width - HEADER_IMAGE_SIZE - HEADER_IMAGE_GAP : text_width;
 
     const char *title = content->custom_title[0] != '\0' ? content->custom_title : i18n_get(content->title);
-    text_texture_set(&dialog->title, renderer, skin_get_font(skin, TITLE_FONT_SIZE, true), title, header_width);
+    if (content->is_alert) text_texture_set_centered(&dialog->title, renderer, skin_get_font(skin, ALERT_TITLE_FONT_SIZE, true), title, text_width);
+    else text_texture_set(&dialog->title, renderer, skin_get_font(skin, TITLE_FONT_SIZE, true), title, header_width);
 
     text_texture_destroy(&dialog->subtitle);
     if (content->subtitle[0] != '\0')
@@ -251,7 +272,9 @@ static void render_texts(Dialog *dialog, Skin *skin) {
     text_texture_destroy(&dialog->message);
     if (has_message(dialog)) {
         const char *message = content->custom_message[0] != '\0' ? content->custom_message : i18n_get(content->message);
-        text_texture_set(&dialog->message, renderer, skin_get_font(skin, MESSAGE_FONT_SIZE, false), message, text_width);
+        TTF_Font *message_font = skin_get_font(skin, MESSAGE_FONT_SIZE, false);
+        if (content->is_alert) text_texture_set_centered(&dialog->message, renderer, message_font, message, text_width);
+        else text_texture_set(&dialog->message, renderer, message_font, message, text_width);
     }
 
     text_texture_destroy(&dialog->warning);
@@ -296,7 +319,7 @@ static void render_texts(Dialog *dialog, Skin *skin) {
         text_texture_set(&dialog->quick_label, renderer, label_font, i18n_get(content->quick_label), 0);
     }
 
-    float height = PADDING + get_header_height(dialog) + SECTION_GAP + HINT_GLYPH_SIZE + PADDING;
+    float height = get_top_padding(dialog) + get_header_height(dialog) + SECTION_GAP + HINT_GLYPH_SIZE + PADDING;
     if (has_message(dialog)) height += dialog->message.height + SECTION_GAP;
     if (content->warning[0] != '\0') height += get_warning_height(dialog) + SECTION_GAP;
     if (content->item_count > 0) height += dialog->list_height + SECTION_GAP;
@@ -410,6 +433,18 @@ static void draw_item(const Dialog *dialog, Skin *skin, const Theme *theme, int 
 
     float center_y = rect.y + rect.h / 2.0f;
     float x = rect.x + ITEM_PADDING;
+
+    // An alert centers its choices, as buttons: the icon, then the title
+    if (dialog->content.is_alert) {
+        bool has_icon = item->icon != DIALOG_NO_ICON;
+        float width = texts->title.width + (has_icon ? ALERT_ITEM_ICON_SIZE + ALERT_ITEM_ICON_GAP : 0.0f);
+        float start = rect.x + (rect.w - width) / 2.0f;
+        if (has_icon) draw_icon(skin, item->icon, ALERT_ITEM_ICON_SIZE, start, center_y - ALERT_ITEM_ICON_SIZE / 2.0f, color);
+        float title_x = start + (has_icon ? ALERT_ITEM_ICON_SIZE + ALERT_ITEM_ICON_GAP : 0.0f);
+        draw_text(skin->renderer, &texts->title, title_x, center_y - texts->title.height / 2.0f, color);
+        return;
+    }
+
     if (item->icon != DIALOG_NO_ICON) {
         draw_icon(skin, item->icon, ITEM_ICON_SIZE, x, center_y - ITEM_ICON_SIZE / 2.0f, color);
         x += ITEM_ICON_SIZE + ITEM_ICON_GAP;
@@ -443,6 +478,17 @@ static void draw_item(const Dialog *dialog, Skin *skin, const Theme *theme, int 
  * @param y Top of the header.
  */
 static void draw_header(const Dialog *dialog, Skin *skin, const Theme *theme, float x, float y) {
+    if (dialog->content.is_alert) {
+        float center_x = dialog->panel.x + dialog->panel.w / 2.0f;
+        SDL_FRect circle = { center_x - ALERT_CIRCLE_SIZE / 2.0f, y, ALERT_CIRCLE_SIZE, ALERT_CIRCLE_SIZE };
+        draw_rounded_rect(skin, circle, ALERT_CIRCLE_SIZE / 2, theme->colors.surface_raised);
+        float icon_offset = (ALERT_CIRCLE_SIZE - ALERT_ICON_SIZE) / 2.0f;
+        draw_icon(skin, dialog->content.alert_icon, ALERT_ICON_SIZE, circle.x + icon_offset, y + icon_offset, theme->colors.text_secondary);
+        float title_y = y + ALERT_CIRCLE_SIZE + ALERT_CIRCLE_GAP;
+        draw_text(skin->renderer, &dialog->title, center_x - dialog->title.width / 2.0f, title_y, theme->colors.text_primary);
+        return;
+    }
+
     float height = get_header_height(dialog);
     if (dialog->content.header_image != NULL) {
         SDL_FRect image = { x, y + (height - HEADER_IMAGE_SIZE) / 2.0f, HEADER_IMAGE_SIZE, HEADER_IMAGE_SIZE };
@@ -596,10 +642,14 @@ void dialog_draw(const Dialog *dialog, Skin *skin, const Theme *theme) {
     draw_rounded_rect(skin, dialog->panel, THEME_RADIUS_PANEL, theme->colors.surface);
 
     float x = dialog->panel.x + PADDING;
-    draw_header(dialog, skin, theme, x, dialog->panel.y + PADDING);
+    draw_header(dialog, skin, theme, x, dialog->panel.y + get_top_padding(dialog));
 
+    // The message of an alert is centered and dimmed under its title
     DialogLayout layout = compute_layout(dialog);
-    if (has_message(dialog)) draw_text(skin->renderer, &dialog->message, x, layout.message_top, theme->colors.text_primary);
+    bool is_alert = dialog->content.is_alert;
+    float message_x = is_alert ? dialog->panel.x + (dialog->panel.w - dialog->message.width) / 2.0f : x;
+    SDL_Color message_color = is_alert ? theme->colors.text_secondary : theme->colors.text_primary;
+    if (has_message(dialog)) draw_text(skin->renderer, &dialog->message, message_x, layout.message_top, message_color);
     if (dialog->content.warning[0] != '\0') draw_warning(dialog, skin, theme, layout.warning);
 
     // A list taller than its room is cut to it, with space left for the focus ring

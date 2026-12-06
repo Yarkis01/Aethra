@@ -90,6 +90,9 @@ typedef struct {
     /** Shows a Y hint with this label, between A and B, when is_quick_shown is set. */
     StringId quick_label;
     bool is_quick_shown;
+    /** Alert layout: alert_icon in a circle above the title, the title and message centered, the choices too. */
+    bool is_alert;
+    IconId alert_icon;
 } DialogContent;
 
 /**

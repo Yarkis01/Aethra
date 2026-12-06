@@ -19,6 +19,9 @@
 /** Text of an IPv4 address, terminator included. */
 #define FTP_ADDRESS_LENGTH 16
 
+/** Longest version shown of an update, terminator included. */
+#define FTP_VERSION_LENGTH 17
+
 /** Longest name of the install folder, terminator included. */
 #define FTP_INSTALL_FOLDER_LENGTH 64
 
@@ -89,6 +92,10 @@ typedef struct {
     uint64_t install_done;
     uint64_t install_total;
     InstallError install_error;
+    /** InstallKind of the titles recorded, 0 before the end. */
+    unsigned int install_kinds;
+    /** Version shown of the update installed, empty when none. */
+    char install_version[FTP_VERSION_LENGTH];
 } FtpActivity;
 
 /**

@@ -88,8 +88,7 @@
 #define SPEED_SMOOTHING 0.4
 /** Speed below which nothing is moving anymore, in bytes per second. */
 #define SPEED_FLOOR 1024.0
-/** Kinds of content an installation can hold, joined in its pill. */
-#define KIND_SEPARATOR " + "
+
 #define TEXT_LENGTH 256
 /** Letters of the tile that stands for a game. */
 #define INITIALS_LENGTH 3
@@ -149,32 +148,6 @@ static void format_shown_name(const MtpActivity *activity, char *out, size_t len
 
     size_t used = strlen(out);
     while (used > 1 && out[used - 1] == ' ') out[--used] = '\0';
-}
-
-/**
- * @brief Writes what an installation held, such as "Update 1.1.3" or "Game + Update 1.1.3".
- * @param activity Installation.
- * @param out Buffer.
- * @param length Size of the buffer.
- */
-static void format_kinds(const MtpActivity *activity, char *out, size_t length) {
-    out[0] = '\0';
-    size_t used = 0;
-    unsigned int kinds = activity->install_kinds;
-    if (kinds & INSTALL_KIND_GAME) used += (size_t)snprintf(out + used, length - used, "%s", i18n_get(STR_MTP_KIND_GAME));
-
-    if ((kinds & INSTALL_KIND_UPDATE) && used < length) {
-        const char *separator = used > 0 ? KIND_SEPARATOR : "";
-        if (activity->version[0] != '\0') {
-            char update[64];
-            snprintf(update, sizeof(update), i18n_get(STR_MTP_KIND_UPDATE_FORMAT), activity->version);
-            used += (size_t)snprintf(out + used, length - used, "%s%s", separator, update);
-        } else {
-            used += (size_t)snprintf(out + used, length - used, "%s%s", separator, i18n_get(STR_MTP_KIND_UPDATE));
-        }
-    }
-
-    if ((kinds & INSTALL_KIND_DLC) && used < length) snprintf(out + used, length - used, "%s%s", used > 0 ? KIND_SEPARATOR : "", i18n_get(STR_MTP_KIND_DLC));
 }
 
 /**
@@ -364,7 +337,7 @@ static void render_status_texts(MtpPage *page, Skin *skin) {
         format_state(activity, text, sizeof(text));
         text_texture_set(&row->state, renderer, skin_get_font(skin, ROW_STATE_FONT_SIZE, is_running || is_installed), text, 0);
 
-        format_kinds(activity, text, sizeof(text));
+        install_format_kinds(activity->install_kinds, activity->version, text, sizeof(text));
         text_texture_destroy(&row->pill);
         if (text[0] != '\0') text_texture_set(&row->pill, renderer, skin_get_font(skin, PILL_FONT_SIZE, true), text, 0);
 
@@ -430,8 +403,9 @@ bool mtp_page_open(MtpPage *page, TabContext *context) {
     page->server = mtp_server_start(&config);
     if (page->server == NULL) return false;
 
-    // A copy must not stop because the console fell asleep
+    // A copy must not stop because the console fell asleep, nor because the HOME menu is shown
     platform_set_keep_awake(true);
+    platform_set_background_running(true);
     page->is_open = true;
     page->is_install_enabled = config.is_install_enabled;
     page->is_album_shown = config.is_album_shown;
@@ -446,6 +420,7 @@ void mtp_page_close(MtpPage *page) {
     mtp_server_stop(page->server);
     page->server = NULL;
     platform_set_keep_awake(false);
+    platform_set_background_running(false);
     page->is_open = false;
 
     dialog_close(&page->stop_dialog);

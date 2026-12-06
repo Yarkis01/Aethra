@@ -44,6 +44,7 @@
 #define LINE_PADDING 8
 
 #define DIALOG_WIDTH 520
+#define ALERT_WIDTH 480
 #define OPTIONS_DIALOG_WIDTH 560
 #define UNKNOWN_TEXT "—"
 #define SD_CARD_NAME "microSD"
@@ -91,6 +92,15 @@ typedef enum {
     FTP_LINE_ADDRESS,
     FTP_LINE_USER
 } FtpLine;
+
+/**
+ * @brief Choices of the dialog telling that the console has no network.
+ */
+typedef enum {
+    NETWORK_CHOICE_RETRY,
+    NETWORK_CHOICE_SETTINGS,
+    NETWORK_CHOICE_COUNT
+} NetworkChoice;
 
 /**
  * @brief Choices of the FTP options, in their order in the dialog.
@@ -213,6 +223,28 @@ static void open_message_dialog(TransfersTab *tab, TabContext *context, StringId
 }
 
 /**
+ * @brief Opens the alert telling that the console has no network, which offers to look again or to connect.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ */
+static void open_network_dialog(TransfersTab *tab, TabContext *context) {
+    DialogContent content = {
+        .title = STR_FTP_NO_NETWORK_TITLE,
+        .message = STR_FTP_NO_NETWORK_MESSAGE,
+        .item_count = NETWORK_CHOICE_COUNT,
+        .confirm_label = STR_DIALOG_CONFIRM,
+        .cancel_label = STR_HINT_CLOSE,
+        .width = ALERT_WIDTH,
+        .is_alert = true,
+        .alert_icon = ICON_WIFI_OFF,
+    };
+    content.items[NETWORK_CHOICE_RETRY] = (DialogItem){ .icon = ICON_RESTART, .title = STR_NETWORK_RETRY, .subtitle = DIALOG_NO_TEXT, .is_enabled = true };
+    content.items[NETWORK_CHOICE_SETTINGS] = (DialogItem){ .icon = ICON_WIFI, .title = STR_NETWORK_SETTINGS, .subtitle = DIALOG_NO_TEXT, .is_enabled = true };
+    sound_play(SOUND_EFFECT_ERROR);
+    dialog_open(&tab->network_dialog, context->skin, &content, NETWORK_CHOICE_RETRY);
+}
+
+/**
  * @brief Starts the FTP server and opens its page, or tells why it cannot.
  * @param tab Tab.
  * @param context Shared resources and settings.
@@ -220,7 +252,7 @@ static void open_message_dialog(TransfersTab *tab, TabContext *context, StringId
 static void start_ftp(TransfersTab *tab, TabContext *context) {
     refresh_network(tab, context);
     if (!is_network_ready(tab)) {
-        open_message_dialog(tab, context, STR_FTP_NO_NETWORK_TITLE, i18n_get(STR_FTP_NO_NETWORK_MESSAGE));
+        open_network_dialog(tab, context);
         return;
     }
 
@@ -467,6 +499,24 @@ static void handle_ftp_options_result(TransfersTab *tab, TabContext *context, Di
 }
 
 /**
+ * @brief Looks for the network again, or opens the Wi-Fi settings of the console then looks again: FTP starts once
+ * the console is connected.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @param result What the user did with the alert.
+ */
+static void handle_network_result(TransfersTab *tab, TabContext *context, DialogResult result) {
+    if (result == DIALOG_RESULT_NONE) return;
+
+    NetworkChoice choice = (NetworkChoice)dialog_get_focused(&tab->network_dialog);
+    dialog_close(&tab->network_dialog);
+    if (result != DIALOG_RESULT_CONFIRMED) return;
+
+    if (choice == NETWORK_CHOICE_SETTINGS && !platform_open_wifi_settings()) sound_play(SOUND_EFFECT_ERROR);
+    start_ftp(tab, context);
+}
+
+/**
  * @brief Opens the confirmation of the restart into UMS.
  * @param tab Tab.
  * @param context Shared resources and settings.
@@ -501,6 +551,22 @@ static TabRequest handle_ums_result(TransfersTab *tab, DialogResult result) {
     LOG_ERROR("Transfers: restart to Hekate UMS failed");
     sound_play(SOUND_EFFECT_ERROR);
     return TAB_REQUEST_NONE;
+}
+
+/**
+ * @brief Quits once confirmed: the servers stop with the tab.
+ * @param tab Tab.
+ * @param result What the user did with the confirmation.
+ * @return What the application must do next.
+ */
+static TabRequest handle_quit_result(TransfersTab *tab, DialogResult result) {
+    if (result == DIALOG_RESULT_NONE) return TAB_REQUEST_NONE;
+
+    dialog_close(&tab->quit_dialog);
+    if (result != DIALOG_RESULT_CONFIRMED) return TAB_REQUEST_NONE;
+
+    LOG_INFO("Quit while a server runs, confirmed");
+    return TAB_REQUEST_QUIT;
 }
 
 /**
@@ -718,6 +784,8 @@ void transfers_tab_init(TransfersTab *tab, TabContext *context) {
 void transfers_tab_destroy(TransfersTab *tab) {
     mtp_page_close(&tab->mtp_page);
     ftp_page_close(&tab->ftp_page);
+    dialog_close(&tab->network_dialog);
+    dialog_close(&tab->quit_dialog);
     dialog_close(&tab->ums_dialog);
     dialog_close(&tab->mtp_options_dialog);
     dialog_close(&tab->ftp_options_dialog);
@@ -782,6 +850,8 @@ void transfers_tab_refresh_texts(TransfersTab *tab, TabContext *context) {
     dialog_refresh_texts(&tab->mtp_options_dialog, skin);
     dialog_refresh_texts(&tab->ftp_options_dialog, skin);
     dialog_refresh_texts(&tab->message_dialog, skin);
+    dialog_refresh_texts(&tab->network_dialog, skin);
+    dialog_refresh_texts(&tab->quit_dialog, skin);
     mtp_page_refresh_texts(&tab->mtp_page, context);
     ftp_page_refresh_texts(&tab->ftp_page, context);
 }
@@ -800,6 +870,8 @@ bool transfers_tab_has_page(const TransfersTab *tab) {
 }
 
 TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, uint32_t actions) {
+    if (tab->quit_dialog.is_open) return handle_quit_result(tab, dialog_handle_actions(&tab->quit_dialog, actions));
+
     if (tab->mtp_page.is_open) {
         mtp_page_handle_actions(&tab->mtp_page, context, actions);
         return TAB_REQUEST_NONE;
@@ -813,6 +885,11 @@ TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, 
 
     if (tab->message_dialog.is_open) {
         if (dialog_handle_actions(&tab->message_dialog, actions) != DIALOG_RESULT_NONE) dialog_close(&tab->message_dialog);
+        return TAB_REQUEST_NONE;
+    }
+
+    if (tab->network_dialog.is_open) {
+        handle_network_result(tab, context, dialog_handle_actions(&tab->network_dialog, actions));
         return TAB_REQUEST_NONE;
     }
 
@@ -845,6 +922,8 @@ TabRequest transfers_tab_handle_actions(TransfersTab *tab, TabContext *context, 
 }
 
 TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, float x, float y) {
+    if (tab->quit_dialog.is_open) return handle_quit_result(tab, dialog_handle_tap(&tab->quit_dialog, x, y));
+
     if (tab->mtp_page.is_open) {
         mtp_page_handle_tap(&tab->mtp_page, context, x, y);
         return TAB_REQUEST_NONE;
@@ -858,6 +937,11 @@ TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, floa
 
     if (tab->message_dialog.is_open) {
         if (dialog_handle_tap(&tab->message_dialog, x, y) != DIALOG_RESULT_NONE) dialog_close(&tab->message_dialog);
+        return TAB_REQUEST_NONE;
+    }
+
+    if (tab->network_dialog.is_open) {
+        handle_network_result(tab, context, dialog_handle_tap(&tab->network_dialog, x, y));
         return TAB_REQUEST_NONE;
     }
 
@@ -886,6 +970,8 @@ TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, floa
 
 bool transfers_tab_is_modal(const TransfersTab *tab) {
     return tab->ums_dialog.is_open
+        || tab->quit_dialog.is_open
+        || tab->network_dialog.is_open
         || tab->mtp_options_dialog.is_open
         || tab->ftp_options_dialog.is_open
         || tab->message_dialog.is_open
@@ -927,6 +1013,27 @@ void transfers_tab_draw_dialog(const TransfersTab *tab, TabContext *context) {
     dialog_draw(&tab->mtp_options_dialog, context->skin, context->theme);
     dialog_draw(&tab->ftp_options_dialog, context->skin, context->theme);
     dialog_draw(&tab->message_dialog, context->skin, context->theme);
+    dialog_draw(&tab->network_dialog, context->skin, context->theme);
     mtp_page_draw_dialog(&tab->mtp_page, context);
     ftp_page_draw_dialog(&tab->ftp_page, context);
+    dialog_draw(&tab->quit_dialog, context->skin, context->theme);
+}
+
+bool transfers_tab_confirm_quit(TransfersTab *tab, TabContext *context) {
+    if (tab->quit_dialog.is_open) return true;
+    if (!tab->mtp_page.is_open && !tab->ftp_page.is_open) return false;
+
+    // Quitting stops the server: the PC loses the console, and a copy in progress is cut
+    bool is_mtp = tab->mtp_page.is_open;
+    bool is_transferring = is_mtp ? tab->mtp_page.status.session.is_transferring : ftp_server_is_transferring(tab->ftp_page.server);
+    DialogContent content = {
+        .title = STR_QUIT_SERVER_TITLE,
+        .message = is_mtp ? STR_QUIT_MTP_MESSAGE : STR_QUIT_FTP_MESSAGE,
+        .confirm_label = STR_HINT_QUIT,
+        .cancel_label = STR_DIALOG_CANCEL,
+        .width = DIALOG_WIDTH,
+    };
+    if (is_transferring) snprintf(content.warning, sizeof(content.warning), "%s", i18n_get(STR_QUIT_SERVER_WARNING));
+    dialog_open(&tab->quit_dialog, context->skin, &content, 0);
+    return true;
 }

@@ -25,6 +25,8 @@
 
 /** Longest frame taken into account, so that animations do not jump after a pause. */
 #define MAX_DELTA_TIME 0.1f
+/** Pause between two updates while behind the HOME menu, in milliseconds: no frame is shown there. */
+#define BACKGROUND_FRAME_MS 50
 /** Pause between two frames past which Aethra was suspended by the system (HOME menu, sleep), in seconds. */
 #define SUSPEND_GAP 1.0f
 
@@ -351,6 +353,10 @@ static void app_turn_screen_on(App *app) {
  */
 static void app_handle_actions(App *app, uint32_t actions) {
     if (actions & (1u << ACTION_QUIT)) {
+        // A server running stops with Aethra: the transfers tab asks first
+        bool is_asked = get_active_tab(app) == APP_TAB_TRANSFERS && transfers_tab_confirm_quit(&app->transfers_tab, &app->tab_context);
+        if (is_asked) return;
+
         LOG_INFO("Quit with the plus button");
         app->is_running = false;
         return;
@@ -686,11 +692,22 @@ int app_run(void) {
     Uint64 frequency = SDL_GetPerformanceFrequency();
     Uint64 previous_counter = SDL_GetPerformanceCounter();
 
+    bool was_in_focus = true;
     while (app->is_running && platform_is_running()) {
         Uint64 counter = SDL_GetPerformanceCounter();
         float elapsed = (float)(counter - previous_counter) / (float)frequency;
         float delta_time = math_clamp(elapsed, 0.0f, MAX_DELTA_TIME);
         previous_counter = counter;
+
+        // Behind the HOME menu a server keeps running: the screen belongs to the system, so nothing is drawn
+        bool is_in_focus = platform_is_in_focus();
+        if (is_in_focus != was_in_focus) LOG_INFO(is_in_focus ? "Back in focus" : "Running behind the HOME menu");
+        was_in_focus = is_in_focus;
+        if (!is_in_focus) {
+            app_update(app, delta_time);
+            SDL_Delay(BACKGROUND_FRAME_MS);
+            continue;
+        }
 
         // The system restores the screen state of Aethra when it comes back: the user left it, so it shows again
         if (elapsed >= SUSPEND_GAP && app->is_screen_off) {

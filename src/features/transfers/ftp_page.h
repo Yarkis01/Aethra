@@ -27,6 +27,8 @@ typedef struct {
  */
 typedef struct {
     TextTexture name;
+    /** What an installation held, such as "Update 1.1.3"; empty otherwise. */
+    TextTexture pill;
     TextTexture state;
     TextTexture detail;
 } FtpPageRow;

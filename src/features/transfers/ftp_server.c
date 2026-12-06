@@ -1295,6 +1295,8 @@ static void set_install_state(FtpServer *server, uint32_t id, const Installer *i
         if (is_ended) {
             activity->install_error = installer_get_error(installer);
             snprintf(activity->title, sizeof(activity->title), "%s", installer_get_name(installer));
+            snprintf(activity->install_version, sizeof(activity->install_version), "%.*s", FTP_VERSION_LENGTH - 1, installer_get_version(installer));
+            activity->install_kinds = installer_get_kinds(installer);
         }
     }
 

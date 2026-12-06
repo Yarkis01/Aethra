@@ -51,6 +51,10 @@ typedef struct {
     Dialog ftp_options_dialog;
     /** Tells why the FTP server did not start. */
     Dialog message_dialog;
+    /** Tells that the console has no network, and offers to look again or to connect. */
+    Dialog network_dialog;
+    /** Asks before quitting while a server runs. */
+    Dialog quit_dialog;
 
     TextTexture ftp_title;
     TextTexture ftp_subtitle;
@@ -140,6 +144,14 @@ TabRequest transfers_tab_handle_tap(TransfersTab *tab, TabContext *context, floa
  * @return true while a dialog is open.
  */
 bool transfers_tab_is_modal(const TransfersTab *tab);
+
+/**
+ * @brief Asks before quitting while a server runs, as quitting stops it.
+ * @param tab Tab.
+ * @param context Shared resources and settings.
+ * @return true when the tab asks: the application quits once confirmed, through the actions of the tab.
+ */
+bool transfers_tab_confirm_quit(TransfersTab *tab, TabContext *context);
 
 /**
  * @brief Gets the buttons of the tab.

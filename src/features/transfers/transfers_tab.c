@@ -81,7 +81,6 @@ typedef enum {
 typedef enum {
     MTP_OPTION_INSTALL,
     MTP_OPTION_TARGET,
-    MTP_OPTION_ALBUM,
     MTP_OPTION_COUNT
 } MtpOption;
 
@@ -184,7 +183,7 @@ static void render_mtp_card_texts(TransfersTab *tab, TabContext *context) {
     char drives[TEXT_LENGTH];
     int length = snprintf(drives, sizeof(drives), "%s", SD_CARD_NAME);
     if (is_install_enabled) length += snprintf(drives + length, sizeof(drives) - (size_t)length, ", %s", i18n_get(STR_MTP_INSTALL_DRIVE_SHORT));
-    if (context->settings->is_mtp_album_shown) snprintf(drives + length, sizeof(drives) - (size_t)length, ", %s", i18n_get(STR_MTP_ALBUM_DRIVE));
+    snprintf(drives + length, sizeof(drives) - (size_t)length, ", %s", i18n_get(STR_MTP_ALBUM_DRIVE));
     set_line(&tab->mtp_lines[MTP_LINE_DRIVES], skin, i18n_get(STR_TRANSFERS_MTP_DRIVES), drives);
     const char *formats = is_install_enabled ? INSTALLED_FORMATS : i18n_get(STR_MTP_INSTALL_OFF);
     set_line(&tab->mtp_lines[MTP_LINE_FORMATS], skin, i18n_get(STR_TRANSFERS_MTP_FORMATS), formats);
@@ -317,15 +316,6 @@ static void open_mtp_options(TransfersTab *tab, TabContext *context, MtpOption f
     StringId target = settings->mtp_install_target == SETTINGS_INSTALL_CONSOLE ? STR_MTP_TARGET_CONSOLE : STR_MTP_TARGET_SD;
     snprintf(content.items[MTP_OPTION_TARGET].value, sizeof(content.items[MTP_OPTION_TARGET].value), "%s", i18n_get(target));
 
-    content.items[MTP_OPTION_ALBUM] = (DialogItem){
-        .icon = DIALOG_NO_ICON,
-        .title = STR_MTP_OPTION_ALBUM,
-        .subtitle = STR_MTP_OPTION_ALBUM_HINT,
-        .is_enabled = true,
-        .control = DIALOG_CONTROL_SWITCH,
-        .is_on = settings->is_mtp_album_shown,
-    };
-
     dialog_open(&tab->mtp_options_dialog, context->skin, &content, focused_option);
 }
 
@@ -346,9 +336,6 @@ static void handle_mtp_options_result(TransfersTab *tab, TabContext *context, Di
     if (option == MTP_OPTION_INSTALL) {
         settings->is_mtp_install_enabled = !settings->is_mtp_install_enabled;
         sound_play(settings->is_mtp_install_enabled ? SOUND_EFFECT_TOGGLE_ON : SOUND_EFFECT_TOGGLE_OFF);
-    } else if (option == MTP_OPTION_ALBUM) {
-        settings->is_mtp_album_shown = !settings->is_mtp_album_shown;
-        sound_play(settings->is_mtp_album_shown ? SOUND_EFFECT_TOGGLE_ON : SOUND_EFFECT_TOGGLE_OFF);
     } else {
         // Two places only: A goes to the other one
         bool is_console = settings->mtp_install_target == SETTINGS_INSTALL_CONSOLE;

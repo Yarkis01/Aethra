@@ -13,10 +13,11 @@
 
 #include "features/transfers/ftp_path.h"
 #include "features/transfers/ftp_server.h"
+#include "platform/album.h"
 #include "platform/network.h"
 #include "test.h"
 
-/** Folder shown to the clients as "/", inside the folder the tests run in. */
+/** Folder shown to the clients as "/microSD", inside the folder the tests run in. */
 #define ROOT "test_ftp_root"
 #define PORT 21721
 #define LOOPBACK 0x7F000001u
@@ -24,11 +25,14 @@
 #define WAIT_MS 5000
 
 #define HELLO_TEXT "Hello from the microSD"
-/** Name of the install folder of the tests. */
-#define INSTALL_FOLDER "Install"
 /** Part size of the test of large files: the text sent is cut after it. */
 #define PART_SIZE 10
 #define UPLOAD_TEXT "Sent by the PC"
+/** Album of the tests: one game, not installed, so its folder is named after its id. */
+#define GAME_ID 0x0100000000001000ull
+#define GAME_FOLDER "0100000000001000"
+/** Larger than a transfer block, so that the file is read in several parts. */
+#define IMAGE_SIZE (700 * 1024)
 
 /**
  * @brief Stands in for the platform: the simulated installs write in the root of the tests.
@@ -46,6 +50,45 @@ const char *platform_get_sd_root(void) {
 bool platform_set_concatenation_file(const char *path) {
     (void)path;
     return false;
+}
+
+/** Screenshots of the album of the tests, the second taken in the same second as the first. */
+static const PlatformAlbumFile ALBUM_FILES[] = {
+    { .application_id = GAME_ID, .size = IMAGE_SIZE, .year = 2026, .month = 12, .day = 6, .hour = 18, .minute = 42, .second = 7 },
+    { .application_id = GAME_ID, .size = 10, .year = 2026, .month = 12, .day = 6, .hour = 18, .minute = 42, .second = 7, .index = 1 },
+};
+
+/**
+ * @brief Gets the byte an album file holds at an offset.
+ * @param file Album file.
+ * @param offset Offset.
+ * @return The byte.
+ */
+static uint8_t get_album_byte(const PlatformAlbumFile *file, uint64_t offset) {
+    return (uint8_t)(offset * 7 + file->index);
+}
+
+bool platform_album_open(void) {
+    return true;
+}
+
+void platform_album_close(void) {
+}
+
+int platform_album_list(PlatformAlbumFile **files) {
+    *files = malloc(sizeof(ALBUM_FILES));
+    if (*files == NULL) return 0;
+
+    memcpy(*files, ALBUM_FILES, sizeof(ALBUM_FILES));
+    return (int)(sizeof(ALBUM_FILES) / sizeof(ALBUM_FILES[0]));
+}
+
+bool platform_album_read(const PlatformAlbumFile *file, uint64_t offset, void *buffer, size_t size) {
+    if (offset + size > file->size) return false;
+
+    uint8_t *bytes = buffer;
+    for (size_t index = 0; index < size; index++) bytes[index] = get_album_byte(file, offset + index);
+    return true;
 }
 
 /**
@@ -226,6 +269,25 @@ static void read_all(PlatformSocket data, char *out, size_t length) {
 }
 
 /**
+ * @brief Lists a folder.
+ * @param control Control connection, logged in.
+ * @param command LIST or NLST, with its path.
+ * @param out Buffer receiving the listing.
+ * @param length Size of the buffer.
+ */
+static void list_folder(PlatformSocket control, const char *command, char *out, size_t length) {
+    char reply[REPLY_LENGTH];
+    char line[512];
+    PlatformSocket data = open_passive(control);
+    int line_length = snprintf(line, sizeof(line), "%s\r\n", command);
+    platform_socket_send(control, line, (size_t)line_length);
+    CHECK_INT_EQ(read_reply(control, reply), 150);
+    read_all(data, out, length);
+    platform_socket_close(data);
+    CHECK_INT_EQ(read_reply(control, reply), 226);
+}
+
+/**
  * @brief Connects to the server and reads its welcome.
  * @return The control connection.
  */
@@ -269,6 +331,17 @@ static void test_session(void) {
     CHECK(strstr(reply, "\"/\"") != NULL);
     CHECK_INT_EQ(send_command(control, "CWD ..", reply), 250);
     CHECK_INT_EQ(send_command(control, "CWD missing", reply), 550);
+
+    // The root only shows its folders, and takes nothing
+    char listing[400];
+    list_folder(control, "NLST", listing, sizeof(listing));
+    CHECK_STR_EQ(listing, FTP_SD_FOLDER "\r\n");
+    CHECK_INT_EQ(send_command(control, "MKD folder", reply), 550);
+    CHECK_INT_EQ(send_command(control, "STOR upload.bin", reply), 550);
+    CHECK_INT_EQ(send_command(control, "RNFR " FTP_SD_FOLDER, reply), 550);
+    CHECK_INT_EQ(send_command(control, "RMD " FTP_SD_FOLDER, reply), 550);
+
+    CHECK_INT_EQ(send_command(control, "CWD " FTP_SD_FOLDER, reply), 250);
     CHECK_INT_EQ(send_command(control, "TYPE I", reply), 200);
     CHECK_INT_EQ(send_command(control, "SIZE hello.txt", reply), 213);
     CHECK(strstr(reply, "213 22") != NULL);
@@ -284,14 +357,8 @@ static void test_session(void) {
     read_file(ROOT "/upload.bin", content, sizeof(content));
     CHECK_STR_EQ(content, UPLOAD_TEXT);
 
-    // The PC lists the root
-    data = open_passive(control);
-    platform_socket_send(control, "LIST -la\r\n", 10);
-    CHECK_INT_EQ(read_reply(control, reply), 150);
-    char listing[4096];
-    read_all(data, listing, sizeof(listing));
-    platform_socket_close(data);
-    CHECK_INT_EQ(read_reply(control, reply), 226);
+    // The PC lists the microSD
+    list_folder(control, "LIST -la", listing, sizeof(listing));
     CHECK(strstr(listing, "hello.txt") != NULL);
     CHECK(strstr(listing, "upload.bin") != NULL);
 
@@ -309,6 +376,9 @@ static void test_session(void) {
     CHECK_INT_EQ(send_command(control, "RNTO folder/../renamed.bin", reply), 250);
     CHECK_INT_EQ(send_command(control, "DELE renamed.bin", reply), 250);
     CHECK_INT_EQ(send_command(control, "RMD folder", reply), 250);
+    // Nothing moves out of the microSD
+    CHECK_INT_EQ(send_command(control, "RNFR hello.txt", reply), 350);
+    CHECK_INT_EQ(send_command(control, "RNTO /hello.txt", reply), 550);
     CHECK_INT_EQ(send_command(control, "XYZW", reply), 502);
     CHECK_INT_EQ(send_command(control, "QUIT", reply), 221);
     platform_socket_close(control);
@@ -341,8 +411,8 @@ static void test_login_and_read_only(void) {
     CHECK_INT_EQ(send_command(control, "PASS wrong", reply), 530);
     CHECK_INT_EQ(send_command(control, "USER switch", reply), 331);
     CHECK_INT_EQ(send_command(control, "PASS secret", reply), 230);
-    CHECK_INT_EQ(send_command(control, "DELE hello.txt", reply), 550);
-    CHECK_INT_EQ(send_command(control, "MKD folder", reply), 550);
+    CHECK_INT_EQ(send_command(control, "DELE /" FTP_SD_FOLDER "/hello.txt", reply), 550);
+    CHECK_INT_EQ(send_command(control, "MKD /" FTP_SD_FOLDER "/folder", reply), 550);
     platform_socket_close(control);
 
     struct stat info;
@@ -365,6 +435,7 @@ static void test_part_size(void) {
     PlatformSocket control = connect_client();
     char reply[REPLY_LENGTH];
     CHECK_INT_EQ(send_command(control, "USER anonymous", reply), 230);
+    CHECK_INT_EQ(send_command(control, "CWD " FTP_SD_FOLDER, reply), 250);
     PlatformSocket data = open_passive(control);
     platform_socket_send(control, "STOR big.bin\r\n", 14);
     CHECK_INT_EQ(read_reply(control, reply), 150);
@@ -385,9 +456,8 @@ static void test_part_size(void) {
  */
 static void test_install_folder(void) {
     prepare_root();
-    FtpConfig config = { .port = PORT, .install_storage = INSTALL_STORAGE_SD_CARD };
+    FtpConfig config = { .port = PORT, .is_install_shown = true, .install_storage = INSTALL_STORAGE_SD_CARD };
     snprintf(config.root, sizeof(config.root), "%s", ROOT);
-    snprintf(config.install_folder, sizeof(config.install_folder), "%s", INSTALL_FOLDER);
     FtpServer *server = ftp_server_start(&config);
     CHECK(server != NULL);
     if (server == NULL) return;
@@ -396,22 +466,17 @@ static void test_install_folder(void) {
     char reply[REPLY_LENGTH];
     CHECK_INT_EQ(send_command(control, "USER anonymous", reply), 230);
 
-    PlatformSocket data = open_passive(control);
-    platform_socket_send(control, "LIST\r\n", 6);
-    CHECK_INT_EQ(read_reply(control, reply), 150);
-    char listing[4096];
-    read_all(data, listing, sizeof(listing));
-    platform_socket_close(data);
-    CHECK_INT_EQ(read_reply(control, reply), 226);
-    CHECK(strstr(listing, INSTALL_FOLDER) != NULL);
+    char listing[400];
+    list_folder(control, "LIST", listing, sizeof(listing));
+    CHECK(strstr(listing, FTP_INSTALL_FOLDER) != NULL);
 
-    CHECK_INT_EQ(send_command(control, "CWD " INSTALL_FOLDER, reply), 250);
+    CHECK_INT_EQ(send_command(control, "CWD " FTP_INSTALL_FOLDER, reply), 250);
     CHECK_INT_EQ(send_command(control, "STOR notes.txt", reply), 553);
     CHECK_INT_EQ(send_command(control, "REST 10", reply), 350);
     CHECK_INT_EQ(send_command(control, "STOR game.nsp", reply), 550);
 
     // Bytes that are no NSP: the installation fails, and nothing is written in the folder
-    data = open_passive(control);
+    PlatformSocket data = open_passive(control);
     platform_socket_send(control, "STOR game.nsp\r\n", 15);
     CHECK_INT_EQ(read_reply(control, reply), 150);
     platform_socket_send(data, UPLOAD_TEXT, strlen(UPLOAD_TEXT));
@@ -428,6 +493,56 @@ static void test_install_folder(void) {
     ftp_server_stop(server);
 }
 
+/**
+ * @brief Checks the album: a folder per game, files named by their date, read through the album service, read only.
+ */
+static void test_album(void) {
+    prepare_root();
+    FtpConfig config = { .port = PORT, .is_album_shown = true };
+    snprintf(config.root, sizeof(config.root), "%s", ROOT);
+    FtpServer *server = ftp_server_start(&config);
+    CHECK(server != NULL);
+    if (server == NULL) return;
+
+    PlatformSocket control = connect_client();
+    char reply[REPLY_LENGTH];
+    CHECK_INT_EQ(send_command(control, "USER anonymous", reply), 230);
+    char listing[400];
+    list_folder(control, "NLST", listing, sizeof(listing));
+    CHECK_STR_EQ(listing, FTP_SD_FOLDER "\r\n" FTP_ALBUM_FOLDER "\r\n");
+    list_folder(control, "NLST /" FTP_ALBUM_FOLDER, listing, sizeof(listing));
+    CHECK_STR_EQ(listing, GAME_FOLDER "\r\n");
+
+    CHECK_INT_EQ(send_command(control, "CWD /" FTP_ALBUM_FOLDER "/" GAME_FOLDER, reply), 250);
+    list_folder(control, "NLST", listing, sizeof(listing));
+    CHECK_STR_EQ(listing, "2026-12-06 18-42-07.jpg\r\n2026-12-06 18-42-07 (2).jpg\r\n");
+    CHECK_INT_EQ(send_command(control, "SIZE 2026-12-06 18-42-07.jpg", reply), 213);
+    CHECK(strstr(reply, "213 716800") != NULL);
+
+    // The screenshot comes in several blocks, read through the album
+    uint8_t *content = malloc(IMAGE_SIZE + 1);
+    CHECK(content != NULL);
+    if (content != NULL) {
+        PlatformSocket data = open_passive(control);
+        platform_socket_send(control, "RETR 2026-12-06 18-42-07.jpg\r\n", 30);
+        CHECK_INT_EQ(read_reply(control, reply), 150);
+        read_all(data, (char *)content, IMAGE_SIZE + 1);
+        platform_socket_close(data);
+        CHECK_INT_EQ(read_reply(control, reply), 226);
+        bool is_matching = true;
+        for (size_t index = 0; is_matching && index < IMAGE_SIZE; index++) is_matching = content[index] == get_album_byte(&ALBUM_FILES[0], index);
+        CHECK(is_matching);
+        free(content);
+    }
+
+    CHECK_INT_EQ(send_command(control, "DELE 2026-12-06 18-42-07.jpg", reply), 550);
+    CHECK_INT_EQ(send_command(control, "STOR notes.txt", reply), 550);
+    CHECK_INT_EQ(send_command(control, "RNFR 2026-12-06 18-42-07.jpg", reply), 550);
+    CHECK_INT_EQ(send_command(control, "CWD missing", reply), 550);
+    platform_socket_close(control);
+    ftp_server_stop(server);
+}
+
 int main(void) {
     test_resolve();
     test_name_and_parent();
@@ -437,6 +552,7 @@ int main(void) {
     test_login_and_read_only();
     test_part_size();
     test_install_folder();
+    test_album();
     platform_network_exit();
     return TEST_RESULT();
 }

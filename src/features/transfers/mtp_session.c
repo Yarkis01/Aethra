@@ -20,6 +20,7 @@
 
 #include "features/install/installer.h"
 #include "features/install/package_reader.h"
+#include "features/transfers/album_index.h"
 #include "features/transfers/file_reader.h"
 #include "features/transfers/file_writer.h"
 #include "platform/album.h"
@@ -279,16 +280,6 @@ typedef struct {
 } ObjectDetails;
 
 /**
- * @brief Game of the album, shown as a folder named after it.
- */
-typedef struct {
-    uint64_t application_id;
-    char name[MTP_NAME_LENGTH];
-    /** Newest screenshot or video, the date of the folder. */
-    time_t newest;
-} AlbumGame;
-
-/**
  * @brief File sent to the install storage. Nothing is written on the microSD: it only lives in the session, so that
  * the PC sees what it sent.
  */
@@ -317,10 +308,7 @@ struct MtpSession {
 
     /** Screenshots and videos, listed when the PC first opens the album, and again with each session. */
     bool is_album_listed;
-    PlatformAlbumFile *album_files;
-    int album_file_count;
-    AlbumGame *album_games;
-    int album_game_count;
+    AlbumIndex album;
 
     /** Object announced by SendObjectInfo or SendObjectPropList, written by the next SendObject. */
     bool has_pending_object;
@@ -458,113 +446,14 @@ static bool is_album_storage(const MtpSession *session, uint32_t storage_id) {
 }
 
 /**
- * @brief Converts a date of the console clock to seconds since 1970, counted as UTC like the files of the microSD.
- * @param file Album file.
- * @return The date.
- */
-static time_t get_album_date(const PlatformAlbumFile *file) {
-    // A civil date to days since 1970, counted in eras of 400 years starting in March
-    int64_t year = (int64_t)file->year - (file->month <= 2 ? 1 : 0);
-    int64_t era = (year >= 0 ? year : year - 399) / 400;
-    int64_t year_of_era = year - era * 400;
-    int64_t month = file->month;
-    int64_t day_of_year = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + file->day - 1;
-    int64_t day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    int64_t days = era * 146097 + day_of_era - 719468;
-    return (time_t)(days * SECONDS_PER_DAY + file->hour * 3600 + file->minute * 60 + file->second);
-}
-
-/**
- * @brief Writes a name the PC can use for a file: the characters Windows refuses become dashes.
- * @param name Name, changed in place.
- */
-static void clean_file_name(char *name) {
-    for (char *character = name; *character != '\0'; character++) {
-        if (strchr("\\/:*?\"<>|", *character) != NULL) *character = '-';
-    }
-}
-
-/**
- * @brief Finds the game of an album file, adding it the first time with its name.
- * @param session Session.
- * @param file File.
- * @return Index of the game, -1 when the memory is short.
- */
-static int find_album_game(MtpSession *session, const PlatformAlbumFile *file) {
-    for (int index = 0; index < session->album_game_count; index++) {
-        if (session->album_games[index].application_id == file->application_id) return index;
-    }
-
-    AlbumGame *games = realloc(session->album_games, (size_t)(session->album_game_count + 1) * sizeof(AlbumGame));
-    if (games == NULL) return -1;
-
-    session->album_games = games;
-    AlbumGame *game = &games[session->album_game_count];
-    *game = (AlbumGame){ .application_id = file->application_id };
-
-    // The name of the game when it is installed, its id otherwise; two games of the same name get their ids
-    char name[PLATFORM_TITLE_NAME_LENGTH] = "";
-    char version[PLATFORM_TITLE_VERSION_LENGTH];
-    if (!platform_install_read_name(file->application_id, name, version) || name[0] == '\0')
-        snprintf(name, sizeof(name), "%016llX", (unsigned long long)file->application_id);
-    snprintf(game->name, sizeof(game->name), "%.*s", MTP_NAME_LENGTH - 20, name);
-    clean_file_name(game->name);
-    for (int index = 0; index < session->album_game_count; index++) {
-        if (strcmp(games[index].name, game->name) != 0) continue;
-
-        size_t length = strlen(game->name);
-        snprintf(game->name + length, sizeof(game->name) - length, " %016llX", (unsigned long long)file->application_id);
-        break;
-    }
-
-    return session->album_game_count++;
-}
-
-/**
  * @brief Lists the album once per session: its files, and the games they were taken in.
  * @param session Session.
  */
 static void list_album(MtpSession *session) {
     if (session->is_album_listed) return;
 
-    free(session->album_files);
-    free(session->album_games);
-    session->album_games = NULL;
-    session->album_game_count = 0;
-    session->album_file_count = platform_album_list(&session->album_files);
+    album_index_build(&session->album);
     session->is_album_listed = true;
-
-    for (int index = 0; index < session->album_file_count; index++) {
-        int game = find_album_game(session, &session->album_files[index]);
-        time_t date = get_album_date(&session->album_files[index]);
-        if (game >= 0 && date > session->album_games[game].newest) session->album_games[game].newest = date;
-    }
-
-    LOG_INFO("MTP: album of %d file(s) from %d game(s)", session->album_file_count, session->album_game_count);
-}
-
-/**
- * @brief Writes the name of an album file from its date, such as "2026-12-06 18-42-07.jpg".
- * @param file File.
- * @param out Buffer.
- * @param length Size of the buffer.
- */
-static void format_album_name(const PlatformAlbumFile *file, char *out, size_t length) {
-    char number[8] = "";
-    if (file->index > 0) snprintf(number, sizeof(number), " (%u)", (unsigned int)file->index + 1);
-    snprintf(
-        out,
-        length,
-        "%04u-%02u-%02u %02u-%02u-%02u%s.%s",
-        (unsigned int)file->year % 10000u,
-        (unsigned int)file->month % 100u,
-        (unsigned int)file->day % 100u,
-        (unsigned int)file->hour % 100u,
-        (unsigned int)file->minute % 100u,
-        (unsigned int)file->second % 100u,
-        number,
-        file->is_video ? "mp4" : "jpg"
-    );
 }
 
 /**
@@ -578,8 +467,8 @@ static void format_album_name(const PlatformAlbumFile *file, char *out, size_t l
 static bool collect_album_children(MtpSession *session, uint32_t storage_id, uint32_t parent, ByteBuffer *handles) {
     list_album(session);
     if (parent == 0) {
-        for (int index = 0; index < session->album_game_count; index++) {
-            uint32_t handle = add_object(session, storage_id, 0, session->album_games[index].name);
+        for (int index = 0; index < session->album.game_count; index++) {
+            uint32_t handle = add_object(session, storage_id, 0, session->album.games[index].name);
             if (handle == 0) continue;
 
             session->objects[handle - 1].album_index = index;
@@ -590,15 +479,15 @@ static bool collect_album_children(MtpSession *session, uint32_t storage_id, uin
     }
 
     const MtpObject *folder = get_object(session, parent);
-    if (folder == NULL || folder->parent != 0 || folder->album_index < 0 || folder->album_index >= session->album_game_count) return false;
+    if (folder == NULL || folder->parent != 0 || folder->album_index < 0 || folder->album_index >= session->album.game_count) return false;
 
-    uint64_t application_id = session->album_games[folder->album_index].application_id;
-    for (int index = 0; index < session->album_file_count; index++) {
-        const PlatformAlbumFile *file = &session->album_files[index];
+    uint64_t application_id = session->album.games[folder->album_index].application_id;
+    for (int index = 0; index < session->album.file_count; index++) {
+        const PlatformAlbumFile *file = &session->album.files[index];
         if (file->application_id != application_id) continue;
 
         char name[MTP_NAME_LENGTH];
-        format_album_name(file, name, sizeof(name));
+        album_format_file_name(file, name, sizeof(name));
         uint32_t handle = add_object(session, storage_id, parent, name);
         if (handle == 0) continue;
 
@@ -697,22 +586,22 @@ static bool read_details(const MtpSession *session, uint32_t handle, ObjectDetai
     // The album is read from its list: folders for the games, then their files
     if (is_album_storage(session, object->storage_id)) {
         bool is_folder = object->parent == 0;
-        int count = is_folder ? session->album_game_count : session->album_file_count;
+        int count = is_folder ? session->album.game_count : session->album.file_count;
         if (!session->is_album_listed || object->album_index < 0 || object->album_index >= count) return false;
 
         details->is_folder = is_folder;
         if (is_folder) {
             details->format = FORMAT_ASSOCIATION;
             details->size = 0;
-            details->modified = session->album_games[object->album_index].newest;
+            details->modified = session->album.games[object->album_index].newest;
             return true;
         }
 
-        const PlatformAlbumFile *file = &session->album_files[object->album_index];
+        const PlatformAlbumFile *file = &session->album.files[object->album_index];
         // A video announced as MP4 is streamed by Windows, which the album cannot do: as a plain file it is copied first
         details->format = file->is_video ? FORMAT_UNDEFINED : FORMAT_EXIF_JPEG;
         details->size = file->size;
-        details->modified = get_album_date(file);
+        details->modified = album_get_date(file);
         return true;
     }
 
@@ -1176,7 +1065,10 @@ static void format_shown_folder(const MtpSession *session, const ObjectDetails *
     const char *relative = storage != NULL ? details->path + strlen(storage->root) : details->path;
     const char *name = strrchr(relative, '/');
     int length = name != NULL ? (int)(name - relative) + 1 : 0;
-    snprintf(out, MTP_FOLDER_LENGTH, "sdmc:%.*s", length < MTP_FOLDER_LENGTH - 6 ? length : MTP_FOLDER_LENGTH - 6, relative);
+    // The album has no path on the microSD: its folders are shown under its name, such as "Album/Game/"
+    const char *prefix = storage != NULL && storage->is_album ? storage->name : "sdmc:";
+    int room = MTP_FOLDER_LENGTH - 1 - (int)strlen(prefix);
+    snprintf(out, MTP_FOLDER_LENGTH, "%s%.*s", prefix, length < room ? length : room, relative);
 }
 
 /**
@@ -1383,7 +1275,7 @@ static bool read_storage_space(const MtpSession *session, const MtpStorage *stor
     if (storage->is_album) {
         *total = 0;
         *free_space = 0;
-        for (int index = 0; index < session->album_file_count; index++) *total += session->album_files[index].size;
+        for (int index = 0; index < session->album.file_count; index++) *total += session->album.files[index].size;
         return true;
     }
 
@@ -1542,7 +1434,7 @@ static bool send_object(MtpSession *session, const ObjectDetails *details, uint6
     const MtpObject *object = get_object(session, details->handle);
     bool is_album = is_album_storage(session, details->storage_id);
     bool is_sent = is_album
-        ? send_album_file(session, &session->album_files[object->album_index], offset, length, &is_complete)
+        ? send_album_file(session, &session->album.files[object->album_index], offset, length, &is_complete)
         : send_file(session, details->path, offset, length, &is_complete);
     if (!is_sent) return false;
 
@@ -2642,8 +2534,7 @@ void mtp_session_destroy(MtpSession *session) {
     if (session == NULL) return;
 
     if (session->objects != NULL && session->buckets != NULL) clear_objects(session);
-    free(session->album_files);
-    free(session->album_games);
+    album_index_free(&session->album);
     free(session->objects);
     free(session->buckets);
     platform_usb_free(session->buffer);

@@ -95,8 +95,6 @@ typedef struct {
     /** MTP shows a drive whose NSP and XCI files are installed as they come. */
     bool is_mtp_install_enabled;
     SettingsInstallTarget mtp_install_target;
-    /** MTP shows the screenshots and videos of the album, read only. */
-    bool is_mtp_album_shown;
 } Settings;
 
 /**

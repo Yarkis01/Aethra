@@ -6,6 +6,7 @@
 #include <SDL.h>
 
 #include "features/transfers/install_texts.h"
+#include "features/transfers/transfer_speed.h"
 #include "platform/network.h"
 #include "platform/platform.h"
 #include "shared/format.h"
@@ -111,14 +112,17 @@ static void set_fact(FtpPageFact *fact, Skin *skin, const char *label, const cha
 }
 
 /**
- * @brief Writes the folder of a transfer the way homebrew paths are written, such as sdmc:/switch/.
- * @param folder Folder as the client sees it.
+ * @brief Writes the folder of a transfer: on the microSD the way homebrew paths are written, such as sdmc:/switch/;
+ * elsewhere as the client sees it, such as Album/Game/.
+ * @param folder Folder as the client sees it, such as /microSD/switch.
  * @param out Buffer.
  * @param length Size of the buffer.
  */
 static void format_folder(const char *folder, char *out, size_t length) {
-    bool is_root = strcmp(folder, "/") == 0;
-    snprintf(out, length, SD_PREFIX "%s%s", folder, is_root ? "" : "/");
+    size_t sd_length = strlen("/" FTP_SD_FOLDER);
+    bool is_sd = strncmp(folder, "/" FTP_SD_FOLDER, sd_length) == 0 && (folder[sd_length] == '\0' || folder[sd_length] == '/');
+    if (is_sd) snprintf(out, length, SD_PREFIX "%s/", folder + sd_length);
+    else snprintf(out, length, "%s/", folder[0] == '/' ? folder + 1 : folder);
 }
 
 /**
@@ -191,7 +195,7 @@ static void format_state(const FtpActivity *activity, char *out, size_t length) 
  * @param out Buffer.
  * @param length Size of the buffer.
  */
-static void format_install_detail(const FtpActivity *activity, char *out, size_t length) {
+static void format_install_detail(const FtpActivity *activity, double speed, char *out, size_t length) {
     if (activity->state == FTP_TRANSFER_FAILED) {
         snprintf(out, length, "%s", i18n_get(install_get_error_text(activity->install_error)));
         return;
@@ -202,18 +206,22 @@ static void format_install_detail(const FtpActivity *activity, char *out, size_t
     if (is_done || activity->install_total == 0) format_size(amount, sizeof(amount), is_done ? activity->install_total : activity->transferred);
     else format_size_ratio(amount, sizeof(amount), activity->install_done, activity->install_total);
 
-    snprintf(out, length, i18n_get(is_done ? STR_FTP_INSTALLED_FORMAT : STR_FTP_INSTALLING_FORMAT), amount);
+    char shown[96];
+    transfer_speed_format(amount, is_done ? 0.0 : speed, shown, sizeof(shown));
+    snprintf(out, length, i18n_get(is_done ? STR_FTP_INSTALLED_FORMAT : STR_FTP_INSTALLING_FORMAT), shown);
 }
 
 /**
- * @brief Writes the detail of a transfer: where the file goes and how much of it went.
+ * @brief Writes the detail of a transfer: where the file goes and how much of it went. A transfer running adds its
+ * speed: a file received shows no bar, as its size is unknown, so the speed tells that it moves.
  * @param activity Transfer.
+ * @param speed Its speed, in bytes per second.
  * @param out Buffer.
  * @param length Size of the buffer.
  */
-static void format_detail(const FtpActivity *activity, char *out, size_t length) {
+static void format_detail(const FtpActivity *activity, double speed, char *out, size_t length) {
     if (activity->is_install) {
-        format_install_detail(activity, out, length);
+        format_install_detail(activity, speed, out, length);
         return;
     }
 
@@ -226,9 +234,13 @@ static void format_detail(const FtpActivity *activity, char *out, size_t length)
     if (!is_done && !is_received && activity->size > 0) format_size_ratio(amount, sizeof(amount), activity->transferred, activity->size);
     else format_size(amount, sizeof(amount), activity->transferred);
 
+    char shown[96];
+    bool is_running = activity->state == FTP_TRANSFER_RUNNING;
+    transfer_speed_format(amount, is_running ? speed : 0.0, shown, sizeof(shown));
+
     StringId format = is_received ? STR_FTP_RECEIVING_FORMAT : STR_FTP_SENDING_FORMAT;
     if (is_done) format = is_received ? STR_FTP_RECEIVED_FORMAT : STR_FTP_SENT_FORMAT;
-    snprintf(out, length, i18n_get(format), folder, amount);
+    snprintf(out, length, i18n_get(format), folder, shown);
 }
 
 /**
@@ -271,7 +283,7 @@ static void render_status_texts(FtpPage *page, Skin *skin) {
         const char *name = activity->title[0] != '\0' ? activity->title : activity->name;
         text_texture_set_fitted(&row->name, renderer, skin_get_font(skin, ROW_NAME_FONT_SIZE, true), name, name_width);
 
-        format_detail(activity, text, sizeof(text));
+        format_detail(activity, page->speeds[index], text, sizeof(text));
         text_texture_set_fitted(&row->detail, renderer, skin_get_font(skin, ROW_DETAIL_FONT_SIZE, false), text, ROW_TEXT_WIDTH);
     }
 
@@ -330,9 +342,10 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     snprintf(config.password, sizeof(config.password), "%s", settings->ftp_password);
     snprintf(config.root, sizeof(config.root), "%s", platform_get_sd_root());
     config.file_part_size = platform_get_file_part_size();
-    // The NSP and XCI sent to this folder are installed on the microSD
-    snprintf(config.install_folder, sizeof(config.install_folder), "%s", i18n_get(STR_FTP_INSTALL_FOLDER));
+    // The NSP and XCI sent to the install folder are installed on the microSD
+    config.is_install_shown = true;
     config.install_storage = INSTALL_STORAGE_SD_CARD;
+    config.is_album_shown = true;
 
     if (!platform_network_init()) return false;
 
@@ -354,7 +367,6 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     else snprintf(page->address, sizeof(page->address), "ftp://%s:%d", network->ip_address, settings->ftp_port);
     snprintf(page->network_name, sizeof(page->network_name), "%s", network->network_name);
     snprintf(page->user, sizeof(page->user), "%s", settings->ftp_user);
-    snprintf(page->install_folder, sizeof(page->install_folder), "%s", config.install_folder);
     page->is_read_only = settings->is_ftp_read_only;
     ftp_server_get_status(page->server, &page->status);
     ftp_page_refresh_texts(page, context);
@@ -406,7 +418,7 @@ void ftp_page_refresh_texts(FtpPage *page, TabContext *context) {
     text_texture_set(&page->activity_title, renderer, skin_get_font(skin, ACTIVITY_TITLE_FONT_SIZE, true), i18n_get(STR_FTP_ACTIVITY), 0);
     text_texture_set(&page->empty, renderer, skin_get_font(skin, EMPTY_FONT_SIZE, false), i18n_get(STR_FTP_ACTIVITY_EMPTY), 0);
     char install_text[TEXT_LENGTH];
-    snprintf(install_text, sizeof(install_text), i18n_get(STR_FTP_EMPTY_INSTALL_FORMAT), page->install_folder);
+    snprintf(install_text, sizeof(install_text), i18n_get(STR_FTP_EMPTY_INSTALL_FORMAT), FTP_INSTALL_FOLDER);
     text_texture_set(&page->empty_install, renderer, skin_get_font(skin, EMPTY_FONT_SIZE, false), install_text, 0);
     int info_width = LAYOUT_CONTENT_WIDTH - INFO_ICON_SIZE - INFO_ICON_GAP;
     text_texture_set(&page->info, renderer, skin_get_font(skin, INFO_FONT_SIZE, false), i18n_get(STR_FTP_AWAKE_INFO), info_width);
@@ -420,6 +432,34 @@ void ftp_page_refresh_texts(FtpPage *page, TabContext *context) {
     dialog_refresh_texts(&page->stop_dialog, skin);
 }
 
+/**
+ * @brief Measures the speed of each transfer from the previous reading, found by its number: transfers move down the
+ * list as new ones come.
+ * @param page Open page, whose status was just read.
+ * @param seconds Time since the previous reading.
+ */
+static void update_speeds(FtpPage *page, double seconds) {
+    double speeds[FTP_MAX_ACTIVITIES] = { 0 };
+    for (int index = 0; index < page->status.activity_count; index++) {
+        const FtpActivity *activity = &page->status.activities[index];
+        for (int previous = 0; previous < page->last_count; previous++) {
+            if (page->last_ids[previous] != activity->id) continue;
+
+            speeds[index] = page->speeds[previous];
+            transfer_speed_update(&speeds[index], page->last_transferred[previous], activity->transferred, seconds);
+            break;
+        }
+    }
+
+    for (int index = 0; index < page->status.activity_count; index++) {
+        page->speeds[index] = speeds[index];
+        page->last_ids[index] = page->status.activities[index].id;
+        page->last_transferred[index] = page->status.activities[index].transferred;
+    }
+
+    page->last_count = page->status.activity_count;
+}
+
 void ftp_page_update(FtpPage *page, TabContext *context, float delta_time) {
     if (!page->is_open) return;
 
@@ -427,8 +467,10 @@ void ftp_page_update(FtpPage *page, TabContext *context, float delta_time) {
     page->render_time += delta_time;
     if (page->poll_time < POLL_INTERVAL) return;
 
+    double seconds = page->poll_time;
     page->poll_time = 0.0f;
     ftp_server_get_status(page->server, &page->status);
+    update_speeds(page, seconds);
     if (page->status.revision != page->shown_revision || page->render_time >= RENDER_INTERVAL) render_status_texts(page, context->skin);
 }
 

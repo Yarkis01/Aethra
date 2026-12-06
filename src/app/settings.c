@@ -29,7 +29,6 @@
 #define KEY_READ_ONLY "read_only"
 #define KEY_INSTALL "install"
 #define KEY_INSTALL_TARGET "install_target"
-#define KEY_ALBUM "album"
 
 #define VALUE_TRUE "true"
 #define VALUE_FALSE "false"
@@ -263,8 +262,6 @@ static void handle_entry(void *context, const char *section, const char *key, co
         } else if (strcmp(key, KEY_INSTALL_TARGET) == 0) {
             int target = find_name(INSTALL_TARGET_NAMES, SETTINGS_INSTALL_TARGET_COUNT, value);
             if (target >= 0) settings->mtp_install_target = (SettingsInstallTarget)target;
-        } else if (strcmp(key, KEY_ALBUM) == 0) {
-            read_bool(&settings->is_mtp_album_shown, value);
         }
         return;
     }
@@ -303,8 +300,7 @@ static bool write_settings(FILE *file, const Settings *settings) {
         "\n"
         "[" SECTION_MTP "]\n"
         KEY_INSTALL " = %s\n"
-        KEY_INSTALL_TARGET " = %s\n"
-        KEY_ALBUM " = %s\n",
+        KEY_INSTALL_TARGET " = %s\n",
         THEME_NAMES[settings->theme],
         LANGUAGE_NAMES[settings->language],
         settings->is_animations_enabled ? VALUE_TRUE : VALUE_FALSE,
@@ -316,8 +312,7 @@ static bool write_settings(FILE *file, const Settings *settings) {
         settings->ftp_password,
         settings->is_ftp_read_only ? VALUE_TRUE : VALUE_FALSE,
         settings->is_mtp_install_enabled ? VALUE_TRUE : VALUE_FALSE,
-        INSTALL_TARGET_NAMES[settings->mtp_install_target],
-        settings->is_mtp_album_shown ? VALUE_TRUE : VALUE_FALSE
+        INSTALL_TARGET_NAMES[settings->mtp_install_target]
     );
 
     return written > 0;
@@ -406,7 +401,6 @@ void settings_set_defaults(Settings *settings) {
     settings->is_ftp_read_only = false;
     settings->is_mtp_install_enabled = true;
     settings->mtp_install_target = SETTINGS_INSTALL_SD_CARD;
-    settings->is_mtp_album_shown = false;
 }
 
 void settings_reset_keeping_homebrews(Settings *settings) {
@@ -429,8 +423,7 @@ bool settings_equals(const Settings *first, const Settings *second) {
         || strcmp(first->ftp_password, second->ftp_password) != 0
         || first->is_ftp_read_only != second->is_ftp_read_only
         || first->is_mtp_install_enabled != second->is_mtp_install_enabled
-        || first->mtp_install_target != second->mtp_install_target
-        || first->is_mtp_album_shown != second->is_mtp_album_shown) {
+        || first->mtp_install_target != second->mtp_install_target) {
         return false;
     }
 
@@ -496,7 +489,7 @@ const char *settings_get_tab_name(AppTab tab) {
 
 void settings_log(const Settings *settings) {
     LOG_INFO(
-        "Settings: theme %s, language %s, animations %s, sound effects %s, startup tab %s, screen off %d s, %d favorite(s), %d hidden homebrew(s), FTP port %d, %s, %s, MTP install %s to %s, album %s",
+        "Settings: theme %s, language %s, animations %s, sound effects %s, startup tab %s, screen off %d s, %d favorite(s), %d hidden homebrew(s), FTP port %d, %s, %s, MTP install %s to %s",
         THEME_NAMES[settings->theme],
         LANGUAGE_NAMES[settings->language],
         get_switch_name(settings->is_animations_enabled),
@@ -509,8 +502,7 @@ void settings_log(const Settings *settings) {
         settings->ftp_user[0] != '\0' ? "with a password" : "anonymous",
         settings->is_ftp_read_only ? "read only" : "read and write",
         get_switch_name(settings->is_mtp_install_enabled),
-        INSTALL_TARGET_NAMES[settings->mtp_install_target],
-        get_switch_name(settings->is_mtp_album_shown)
+        INSTALL_TARGET_NAMES[settings->mtp_install_target]
     );
 }
 
@@ -537,6 +529,4 @@ void settings_log_changes(const Settings *before, const Settings *after) {
         LOG_INFO("Setting MTP install: %s", get_switch_name(after->is_mtp_install_enabled));
     if (before->mtp_install_target != after->mtp_install_target)
         LOG_INFO("Setting MTP install target: %s", INSTALL_TARGET_NAMES[after->mtp_install_target]);
-    if (before->is_mtp_album_shown != after->is_mtp_album_shown)
-        LOG_INFO("Setting MTP album: %s", get_switch_name(after->is_mtp_album_shown));
 }

@@ -50,6 +50,7 @@ aethra_add_test(test_ftp
     src/features/install/content_meta.c
     src/features/install/installer.c
     src/features/install/package_reader.c
+    src/features/transfers/album_index.c
     src/features/transfers/file_reader.c
     src/features/transfers/file_writer.c
     src/features/transfers/ftp_path.c
@@ -71,6 +72,7 @@ aethra_add_test(test_mtp
     src/features/install/content_meta.c
     src/features/install/installer.c
     src/features/install/package_reader.c
+    src/features/transfers/album_index.c
     src/features/transfers/file_reader.c
     src/features/transfers/file_writer.c
     src/features/transfers/mtp_session.c

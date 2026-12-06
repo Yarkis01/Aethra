@@ -47,6 +47,7 @@ typedef enum {
     APP_TAB_SETTINGS,
     APP_TAB_SYSTEM,
     APP_TAB_HOMEBREW,
+    APP_TAB_TRANSFERS,
     APP_TAB_COUNT
 } AppTab;
 

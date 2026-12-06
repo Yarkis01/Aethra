@@ -39,6 +39,7 @@ set(COMMON_SOURCES
     src/features/homebrew/homebrew_tab.c
     src/features/settings/settings_tab.c
     src/features/system/system_tab.c
+    src/features/transfers/transfers_tab.c
     src/shared/audio/dsp_adpcm.c
     src/shared/audio/sound_archive.c
     src/shared/byte_buffer.c

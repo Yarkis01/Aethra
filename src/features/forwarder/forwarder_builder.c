@@ -74,6 +74,7 @@ static bool build_program(const ForwarderInput *input, Forwarder *forwarder) {
         { "nextNroPath", (const uint8_t *)input->nro_path, strlen(input->nro_path) },
     };
 
+    // The console looks for these two names in the logo of a title, whatever the files were called before
     const ArchiveFile logo_files[] = {
         { "NintendoLogo.png", input->logo_png, input->logo_png_size },
         { "StartupMovie.gif", input->logo_gif, input->logo_gif_size },

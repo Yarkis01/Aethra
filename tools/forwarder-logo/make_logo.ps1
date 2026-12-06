@@ -1,7 +1,8 @@
-# Draws the startup logo of the forwarders: NintendoLogo.png, and the frames of StartupMovie.gif.
+# Draws the startup logo of the forwarders: logo.png, and the frames of startup.gif.
 #
-# The console shows NintendoLogo.png in the top-left corner and StartupMovie.gif in the bottom-right
-# corner while a forwarder starts. Both show the Aethra mark, drawn from the paths of assets/logo.svg.
+# The console shows logo.png in the top-left corner and startup.gif in the bottom-right corner while a
+# forwarder starts. Inside the forwarder they become NintendoLogo.png and StartupMovie.gif, the names the
+# console looks for. Both show the Aethra mark, drawn from the paths of assets/logo.svg.
 #
 # Usage, from the repository root:
 #   powershell -ExecutionPolicy Bypass -File tools/forwarder-logo/make_logo.ps1
@@ -78,17 +79,17 @@ function New-Canvas([int]$Width, [int]$Height) {
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 New-Item -ItemType Directory -Force $FramesDirectory | Out-Null
 
-# NintendoLogo.png: the mark, then the name
+# logo.png: the mark, then the name
 $bitmap, $graphics = New-Canvas $LogoWidth $LogoHeight
 Draw-Mark $graphics 2 2 36 $TextColor 6.5 5 { param($t) $true }
 $font = New-Object System.Drawing.Font "Segoe UI", 22, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
 $brush = New-Object System.Drawing.SolidBrush $TextColor
 $graphics.DrawString("Aethra", $font, $brush, 44, 2)
-$bitmap.Save((Join-Path $OutputDirectory "NintendoLogo.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+$bitmap.Save((Join-Path $OutputDirectory "logo.png"), [System.Drawing.Imaging.ImageFormat]::Png)
 $graphics.Dispose()
 $bitmap.Dispose()
 
-# StartupMovie.gif frames: the mark at the right, its arc swept by a dash that comes in from the left and leaves at the right
+# startup.gif frames: the mark at the right, its arc swept by a dash that comes in from the left and leaves at the right
 $dash = 0.6
 for ($frame = 0; $frame -lt $FrameCount; $frame++) {
     $progress = $frame / $FrameCount
@@ -102,4 +103,4 @@ for ($frame = 0; $frame -lt $FrameCount; $frame++) {
     $bitmap.Dispose()
 }
 
-Write-Output "NintendoLogo.png and $FrameCount frames written"
+Write-Output "logo.png and $FrameCount frames written"

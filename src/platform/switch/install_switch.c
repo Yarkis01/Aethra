@@ -238,7 +238,7 @@ bool platform_install_read_meta(PlatformInstall *install, const uint8_t *content
     return is_read;
 }
 
-bool platform_install_read_name(uint64_t application_id, char *name) {
+bool platform_install_read_name(uint64_t application_id, char *name, char *version) {
     // The control data of a recorded game comes from ns, which decrypts it with the ticket already imported
     NsApplicationControlData *data = malloc(sizeof(NsApplicationControlData));
     if (data == NULL) return false;
@@ -259,6 +259,11 @@ bool platform_install_read_name(uint64_t application_id, char *name) {
         snprintf(name, PLATFORM_TITLE_NAME_LENGTH, "%.*s", (int)sizeof(data->nacp.lang[index].name) - 1, data->nacp.lang[index].name);
         is_found = true;
     }
+
+    int version_length = (int)sizeof(data->nacp.display_version) < PLATFORM_TITLE_VERSION_LENGTH - 1
+        ? (int)sizeof(data->nacp.display_version)
+        : PLATFORM_TITLE_VERSION_LENGTH - 1;
+    if (is_read) snprintf(version, PLATFORM_TITLE_VERSION_LENGTH, "%.*s", version_length, data->nacp.display_version);
 
     free(data);
     return is_found;

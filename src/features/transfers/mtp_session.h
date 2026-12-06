@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "features/install/installer.h"
+
 /** Most storages shown to the PC. */
 #define MTP_MAX_STORAGES 3
 
@@ -13,6 +15,18 @@
 
 /** Longest name of a storage, terminator included. */
 #define MTP_STORAGE_NAME_LENGTH 64
+
+/** Transfers kept in the status, the newest first. */
+#define MTP_MAX_ACTIVITIES 6
+
+/** Longest name of a file or a title in the status, terminator included. */
+#define MTP_NAME_LENGTH 128
+
+/** Longest folder of a file in the status, terminator included. */
+#define MTP_FOLDER_LENGTH 256
+
+/** Longest version shown of an update, terminator included. */
+#define MTP_VERSION_LENGTH 17
 
 /**
  * @brief Drive the PC shows, backed by a folder of the console.
@@ -24,7 +38,61 @@ typedef struct {
     /** Folder shown as the root of the drive, without the last "/". */
     char root[MTP_PATH_LENGTH];
     bool is_read_only;
+    /** Installs the NSP and XCI files it receives instead of keeping them; root is then unused. */
+    bool is_install;
+    /** Where those files are installed. */
+    InstallStorage install_storage;
 } MtpStorage;
+
+/**
+ * @brief What a transfer does, seen from the console.
+ */
+typedef enum {
+    /** Sent by the PC, written on the microSD. */
+    MTP_ACTIVITY_RECEIVED,
+    /** Read from the microSD, sent to the PC. */
+    MTP_ACTIVITY_SENT,
+    /** Sent by the PC to the install drive, installed as it comes. */
+    MTP_ACTIVITY_INSTALL
+} MtpActivityKind;
+
+/**
+ * @brief Where a transfer stands.
+ */
+typedef enum {
+    MTP_ACTIVITY_RUNNING,
+    MTP_ACTIVITY_DONE,
+    /** Cut before its end, or an installation that failed. */
+    MTP_ACTIVITY_FAILED
+} MtpActivityState;
+
+/**
+ * @brief One file copied or installed.
+ */
+typedef struct {
+    MtpActivityKind kind;
+    MtpActivityState state;
+    /** Name of the file. */
+    char name[MTP_NAME_LENGTH];
+    /** Folder of the file, such as "sdmc:/switch/"; empty for an installation. */
+    char folder[MTP_FOLDER_LENGTH];
+    /** Size of the file, 0 when unknown. */
+    uint64_t size;
+    /** Bytes copied so far. */
+    uint64_t done;
+    /** Time it ended, in SDL ticks. */
+    uint32_t end_ticks;
+
+    /** Where an installation goes. */
+    InstallStorage storage;
+    /** Name of the title installed, read once it is recorded; empty before. */
+    char title[MTP_NAME_LENGTH];
+    /** InstallKind of the titles recorded. */
+    unsigned int install_kinds;
+    /** Version shown of the update installed, empty when none. */
+    char version[MTP_VERSION_LENGTH];
+    InstallError error;
+} MtpActivity;
 
 /**
  * @brief What the PC is doing, copied for the screen.
@@ -34,6 +102,13 @@ typedef struct {
     bool is_session_open;
     uint64_t sent;
     uint64_t received;
+    /** A file is being copied, either way. */
+    bool is_transferring;
+    /** Name of that file. */
+    char transfer_name[MTP_NAME_LENGTH];
+    /** Newest first. */
+    MtpActivity activities[MTP_MAX_ACTIVITIES];
+    int activity_count;
     /** Goes up each time something above changes. */
     uint32_t revision;
 } MtpStatus;

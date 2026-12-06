@@ -6,12 +6,16 @@
 #include <SDL.h>
 
 #include "platform/usb.h"
+#include "shared/i18n/i18n.h"
 #include "shared/logger.h"
 
 /** How often the thread looks at the cable and at the stop request, in milliseconds. */
 #define POLL_MS 100
 #define SD_STORAGE_ID 0x00010001
 #define SD_STORAGE_NAME "microSD"
+#define INSTALL_STORAGE_ID 0x00020001
+/** Root of the install storage: a name only, nothing is read or written there. */
+#define INSTALL_STORAGE_ROOT "install:"
 
 struct MtpServer {
     MtpSession *session;
@@ -74,10 +78,15 @@ MtpServer *mtp_server_start(const MtpConfig *config) {
     MtpServer *server = calloc(1, sizeof(MtpServer));
     if (server == NULL) return NULL;
 
-    MtpStorage storage = { .id = SD_STORAGE_ID, .name = SD_STORAGE_NAME, .is_read_only = false };
-    snprintf(storage.root, sizeof(storage.root), "%s", config->sd_root);
+    // The microSD, and a drive whose NSP and XCI files are installed as they come
+    MtpStorage storages[2] = {
+        { .id = SD_STORAGE_ID, .name = SD_STORAGE_NAME },
+        { .id = INSTALL_STORAGE_ID, .root = INSTALL_STORAGE_ROOT, .is_install = true, .install_storage = config->install_storage },
+    };
+    snprintf(storages[0].root, sizeof(storages[0].root), "%s", config->sd_root);
+    snprintf(storages[1].name, sizeof(storages[1].name), "%s", i18n_get(STR_FTP_INSTALL_FOLDER));
 
-    server->session = mtp_session_create(&storage, 1);
+    server->session = mtp_session_create(storages, config->is_install_enabled ? 2 : 1);
     server->command_buffer = platform_usb_alloc();
     if (server->session == NULL || server->command_buffer == NULL || !platform_usb_open()) {
         mtp_session_destroy(server->session);

@@ -67,5 +67,16 @@ aethra_add_test(test_install
     src/shared/file_utils.c
     src/shared/sha256.c
 )
-aethra_add_test(test_mtp src/features/transfers/file_reader.c src/features/transfers/file_writer.c src/features/transfers/mtp_session.c src/shared/byte_buffer.c)
+aethra_add_test(test_mtp
+    src/features/install/content_meta.c
+    src/features/install/installer.c
+    src/features/install/package_reader.c
+    src/features/transfers/file_reader.c
+    src/features/transfers/file_writer.c
+    src/features/transfers/mtp_session.c
+    src/platform/desktop/install_desktop.c
+    src/shared/byte_buffer.c
+    src/shared/file_utils.c
+    src/shared/sha256.c
+)
 aethra_add_test(test_file_reader src/features/transfers/file_reader.c)

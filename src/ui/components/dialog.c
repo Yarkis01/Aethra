@@ -273,7 +273,8 @@ static void render_texts(Dialog *dialog, Skin *skin) {
         }
 
         text_texture_destroy(&texts->value);
-        if (item->control == DIALOG_CONTROL_FIELD && item->value[0] != '\0')
+        bool has_field = item->control == DIALOG_CONTROL_FIELD || item->control == DIALOG_CONTROL_CHOICE;
+        if (has_field && item->value[0] != '\0')
             text_texture_set_fitted(&texts->value, renderer, skin_get_font(skin, FIELD_FONT_SIZE, true), item->value, FIELD_TEXT_WIDTH);
     }
 
@@ -356,7 +357,8 @@ static void draw_hint(Skin *skin, const Theme *theme, SDL_FRect rect, const Text
 }
 
 /**
- * @brief Draws the field of a choice: its value and a pencil telling the keyboard opens.
+ * @brief Draws the field of a choice: its value, and a pencil telling the keyboard opens or arrows telling A picks
+ * the next value.
  * @param skin Skin providing the shapes and icons.
  * @param theme Theme providing the colors.
  * @param item Choice.
@@ -378,7 +380,8 @@ static void draw_field(
     draw_rounded_rect(skin, field, THEME_RADIUS_INNER, is_focused ? theme->colors.field : theme->colors.surface_raised);
 
     float icon_x = field.x + field.w - FIELD_PADDING_RIGHT - FIELD_ICON_SIZE;
-    draw_icon(skin, ICON_EDIT, FIELD_ICON_SIZE, icon_x, center_y - FIELD_ICON_SIZE / 2.0f, theme->colors.text_secondary);
+    IconId icon = item->control == DIALOG_CONTROL_CHOICE ? ICON_CHOICE : ICON_EDIT;
+    draw_icon(skin, icon, FIELD_ICON_SIZE, icon_x, center_y - FIELD_ICON_SIZE / 2.0f, theme->colors.text_secondary);
 
     SDL_Color color = item->is_value_placeholder ? theme->colors.text_secondary : theme->colors.text_primary;
     draw_text(skin->renderer, value, field.x + FIELD_PADDING_LEFT, center_y - value->height / 2.0f, color);
@@ -427,7 +430,8 @@ static void draw_item(const Dialog *dialog, Skin *skin, const Theme *theme, int 
 
     float right = rect.x + rect.w - ITEM_PADDING;
     if (item->control == DIALOG_CONTROL_SWITCH) controls_draw_switch(skin, theme, right, center_y, item->is_on);
-    if (item->control == DIALOG_CONTROL_FIELD) draw_field(skin, theme, item, &texts->value, right, center_y, is_focused);
+    if (item->control == DIALOG_CONTROL_FIELD || item->control == DIALOG_CONTROL_CHOICE)
+        draw_field(skin, theme, item, &texts->value, right, center_y, is_focused);
 }
 
 /**

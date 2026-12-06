@@ -233,6 +233,15 @@ void platform_read_network(SystemInfo *info);
 bool platform_read_sd_space(uint64_t *total, uint64_t *free_space);
 
 /**
+ * @brief Reads only the size and free space of the memory of the console, where games can be installed.
+ * Simulated on desktop.
+ * @param total Receives the size, in bytes.
+ * @param free_space Receives the free space, in bytes.
+ * @return false when they cannot be read.
+ */
+bool platform_read_console_space(uint64_t *total, uint64_t *free_space);
+
+/**
  * @brief Reads the clocks, loads, temperatures and memory use. Simulated on desktop.
  *
  * The CPU load is measured since the previous call, so it should be called at a steady pace.

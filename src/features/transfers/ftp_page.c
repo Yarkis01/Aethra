@@ -5,6 +5,7 @@
 
 #include <SDL.h>
 
+#include "features/transfers/install_texts.h"
 #include "platform/network.h"
 #include "platform/platform.h"
 #include "shared/format.h"
@@ -130,18 +131,6 @@ static void format_ago(uint32_t end_ticks, char *out, size_t length) {
     else snprintf(out, length, i18n_get(STR_FTP_HOURS_AGO_FORMAT), seconds / SECONDS_PER_HOUR);
 }
 
-/** Texts telling why an installation failed, indexed by InstallError. */
-static const StringId INSTALL_ERROR_TEXTS[] = {
-    [INSTALL_ERROR_NONE] = STR_INSTALL_ERROR_PACKAGE,
-    [INSTALL_ERROR_PACKAGE] = STR_INSTALL_ERROR_PACKAGE,
-    [INSTALL_ERROR_COMPRESSED] = STR_INSTALL_ERROR_COMPRESSED,
-    [INSTALL_ERROR_WRITE] = STR_INSTALL_ERROR_WRITE,
-    [INSTALL_ERROR_CORRUPT] = STR_INSTALL_ERROR_CORRUPT,
-    [INSTALL_ERROR_META] = STR_INSTALL_ERROR_META,
-    [INSTALL_ERROR_TICKET] = STR_INSTALL_ERROR_TICKET,
-    [INSTALL_ERROR_RECORD] = STR_INSTALL_ERROR_RECORD,
-};
-
 /**
  * @brief Gets the progress shown by the bar of a transfer running: the contents installed, or the bytes sent.
  * @param activity Transfer.
@@ -200,7 +189,7 @@ static void format_state(const FtpActivity *activity, char *out, size_t length) 
  */
 static void format_install_detail(const FtpActivity *activity, char *out, size_t length) {
     if (activity->state == FTP_TRANSFER_FAILED) {
-        snprintf(out, length, "%s", i18n_get(INSTALL_ERROR_TEXTS[activity->install_error]));
+        snprintf(out, length, "%s", i18n_get(install_get_error_text(activity->install_error)));
         return;
     }
 

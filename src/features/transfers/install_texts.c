@@ -1,0 +1,17 @@
+#include "features/transfers/install_texts.h"
+
+/** Texts telling why an installation failed, indexed by InstallError. */
+static const StringId INSTALL_ERROR_TEXTS[] = {
+    [INSTALL_ERROR_NONE] = STR_INSTALL_ERROR_PACKAGE,
+    [INSTALL_ERROR_PACKAGE] = STR_INSTALL_ERROR_PACKAGE,
+    [INSTALL_ERROR_COMPRESSED] = STR_INSTALL_ERROR_COMPRESSED,
+    [INSTALL_ERROR_WRITE] = STR_INSTALL_ERROR_WRITE,
+    [INSTALL_ERROR_CORRUPT] = STR_INSTALL_ERROR_CORRUPT,
+    [INSTALL_ERROR_META] = STR_INSTALL_ERROR_META,
+    [INSTALL_ERROR_TICKET] = STR_INSTALL_ERROR_TICKET,
+    [INSTALL_ERROR_RECORD] = STR_INSTALL_ERROR_RECORD,
+};
+
+StringId install_get_error_text(InstallError error) {
+    return INSTALL_ERROR_TEXTS[error];
+}

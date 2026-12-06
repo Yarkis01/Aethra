@@ -368,18 +368,37 @@ bool platform_set_concatenation_file(const char *path) {
     return R_SUCCEEDED(result);
 }
 
-bool platform_read_sd_space(uint64_t *total, uint64_t *free_space) {
+/**
+ * @brief Reads the size and free space of a storage where games are installed.
+ * @param storage Storage.
+ * @param total Receives the size, in bytes.
+ * @param free_space Receives the free space, in bytes.
+ * @return false when they cannot be read.
+ */
+static bool read_storage_space(NcmStorageId storage, uint64_t *total, uint64_t *free_space) {
+    *total = 0;
+    *free_space = 0;
     if (R_FAILED(nsInitialize())) return false;
 
     s64 total_size = 0;
     s64 free_size = 0;
-    bool is_read = R_SUCCEEDED(nsGetTotalSpaceSize(NcmStorageId_SdCard, &total_size))
-        && R_SUCCEEDED(nsGetFreeSpaceSize(NcmStorageId_SdCard, &free_size));
+    bool is_read = R_SUCCEEDED(nsGetTotalSpaceSize(storage, &total_size)) && R_SUCCEEDED(nsGetFreeSpaceSize(storage, &free_size));
     nsExit();
 
-    *total = is_read ? (uint64_t)total_size : 0;
-    *free_space = is_read ? (uint64_t)free_size : 0;
+    if (is_read) {
+        *total = (uint64_t)total_size;
+        *free_space = (uint64_t)free_size;
+    }
+
     return is_read;
+}
+
+bool platform_read_sd_space(uint64_t *total, uint64_t *free_space) {
+    return read_storage_space(NcmStorageId_SdCard, total, free_space);
+}
+
+bool platform_read_console_space(uint64_t *total, uint64_t *free_space) {
+    return read_storage_space(NcmStorageId_BuiltInUser, total, free_space);
 }
 
 void platform_read_network(SystemInfo *info) {

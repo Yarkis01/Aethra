@@ -46,6 +46,12 @@ bool platform_read_sd_space(uint64_t *total, uint64_t *free_space) {
     return true;
 }
 
+bool platform_read_console_space(uint64_t *total, uint64_t *free_space) {
+    *total = 57 * GIGABYTE;
+    *free_space = 39 * GIGABYTE;
+    return true;
+}
+
 void platform_read_network(SystemInfo *info) {
     bool is_connected = getenv("AETHRA_NO_WIFI") == NULL;
     info->is_internet_connected = is_connected;

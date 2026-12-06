@@ -17,6 +17,10 @@
 /** Folder shown as the microSD, inside the folder the tests run in. */
 #define ROOT "test_mtp_sd"
 #define STORAGE_ID 0x00010001u
+#define INSTALL_STORAGE_ID 0x00020001u
+#define RESPONSE_GENERAL_ERROR 0x2002
+#define RESPONSE_ACCESS_DENIED 0x200F
+#define RESPONSE_INVALID_OBJECT_FORMAT_CODE 0x200B
 #define HELLO_TEXT "Hello"
 #define NRO_SIZE 1000
 /** Larger than the USB buffer, to be sent in several blocks. */
@@ -98,6 +102,11 @@ typedef struct {
 
 // The fake USB port: the session writes to the capture, nothing is ever read
 
+const char *platform_get_sd_root(void) {
+    // Apart from the root shown, which the listings count
+    return "test_mtp_install";
+}
+
 bool platform_usb_open(void) {
     return true;
 }
@@ -142,6 +151,12 @@ uint64_t platform_get_file_part_size(void) {
 bool platform_set_concatenation_file(const char *path) {
     (void)path;
     return false;
+}
+
+bool platform_read_console_space(uint64_t *total, uint64_t *free_space) {
+    *total = 32ull * 1024 * 1024 * 1024;
+    *free_space = 16ull * 1024 * 1024 * 1024;
+    return true;
 }
 
 bool platform_read_sd_space(uint64_t *total, uint64_t *free_space) {
@@ -295,7 +310,7 @@ static void append_string(ByteBuffer *buffer, const char *text) {
  * @param size Size of a file.
  * @return What the session answered: the handle is its third parameter.
  */
-static Answer send_object_info(MtpSession *session, uint32_t parent, const char *name, uint16_t format, uint32_t size) {
+static Answer send_object_info_to(MtpSession *session, uint32_t storage_id, uint32_t parent, const char *name, uint16_t format, uint32_t size) {
     ByteBuffer dataset;
     byte_buffer_init(&dataset);
     byte_buffer_append_zeros(&dataset, OBJECT_INFO_NAME_OFFSET);
@@ -306,10 +321,23 @@ static Answer send_object_info(MtpSession *session, uint32_t parent, const char 
     append_string(&dataset, "");
     append_string(&dataset, "");
 
-    uint32_t parameters[] = { STORAGE_ID, parent };
+    uint32_t parameters[] = { storage_id, parent };
     Answer answer = run_with_data(session, OPERATION_SEND_OBJECT_INFO, parameters, 2, dataset.data, dataset.size);
     byte_buffer_free(&dataset);
     return answer;
+}
+
+/**
+ * @brief Announces an object of the microSD with SendObjectInfo.
+ * @param session Session.
+ * @param parent Folder, ALL for the root.
+ * @param name Name.
+ * @param format Format.
+ * @param size Size of a file.
+ * @return What the session answered: the handle is its third parameter.
+ */
+static Answer send_object_info(MtpSession *session, uint32_t parent, const char *name, uint16_t format, uint32_t size) {
+    return send_object_info_to(session, STORAGE_ID, parent, name, format, size);
 }
 
 /**
@@ -404,8 +432,9 @@ static void test_device_and_storage(MtpSession *session) {
 
     answer = run(session, OPERATION_GET_STORAGE_IDS, NULL, 0);
     CHECK_INT_EQ(answer.response, RESPONSE_OK);
-    CHECK_INT_EQ(byte_read_u32(answer.data), 1);
+    CHECK_INT_EQ(byte_read_u32(answer.data), 2);
     CHECK_INT_EQ(byte_read_u32(answer.data + 4), STORAGE_ID);
+    CHECK_INT_EQ(byte_read_u32(answer.data + 8), INSTALL_STORAGE_ID);
 
     uint32_t storage_id = STORAGE_ID;
     answer = run(session, OPERATION_GET_STORAGE_INFO, &storage_id, 1);
@@ -568,6 +597,36 @@ static void test_writes(MtpSession *session, const uint8_t *big) {
     CHECK(!is_existing(ROOT "/renamed.bin"));
 }
 
+/**
+ * @brief Checks the install storage: only NSP and XCI files, never read back, and a package that fails leaves it.
+ * @param session Session, open.
+ */
+static void test_install_storage(MtpSession *session) {
+    Answer answer = send_object_info_to(session, INSTALL_STORAGE_ID, ALL, "notes.txt", FORMAT_UNDEFINED, 10);
+    CHECK_INT_EQ(answer.response, RESPONSE_INVALID_OBJECT_FORMAT_CODE);
+    answer = send_object_info_to(session, INSTALL_STORAGE_ID, ALL, "folder", FORMAT_ASSOCIATION, 0);
+    CHECK_INT_EQ(answer.response, RESPONSE_INVALID_OBJECT_FORMAT_CODE);
+
+    // Shown while announced, so that the PC finds the file it is about to send
+    const char *garbage = "not a package at all, only bytes";
+    answer = send_object_info_to(session, INSTALL_STORAGE_ID, ALL, "game.nsp", FORMAT_UNDEFINED, (uint32_t)strlen(garbage));
+    CHECK_INT_EQ(answer.response, RESPONSE_OK);
+    uint32_t handle = answer.parameters[2];
+    uint32_t listing[] = { INSTALL_STORAGE_ID, 0, ALL };
+    answer = run(session, OPERATION_GET_OBJECT_HANDLES, listing, 3);
+    CHECK(answer.data_size == 8 && byte_read_u32(answer.data + 4) == handle);
+
+    answer = run(session, OPERATION_GET_OBJECT, &handle, 1);
+    CHECK_INT_EQ(answer.response, RESPONSE_ACCESS_DENIED);
+
+    // Bytes that are no NSP: the installation fails, the file leaves the list and nothing is written
+    answer = run_with_data(session, OPERATION_SEND_OBJECT, NULL, 0, garbage, strlen(garbage));
+    CHECK_INT_EQ(answer.response, RESPONSE_GENERAL_ERROR);
+    answer = run(session, OPERATION_GET_OBJECT_HANDLES, listing, 3);
+    CHECK_INT_EQ(byte_read_u32(answer.data), 0);
+    CHECK(!is_existing(ROOT "/game.nsp"));
+}
+
 int main(void) {
     byte_buffer_init(&s_capture.bytes);
     byte_buffer_init(&s_incoming);
@@ -576,14 +635,18 @@ int main(void) {
     if (big == NULL) return 1;
 
     prepare_root(big);
-    MtpStorage storage = { .id = STORAGE_ID, .name = "microSD", .root = ROOT, .is_read_only = false };
-    MtpSession *session = mtp_session_create(&storage, 1);
+    MtpStorage storages[] = {
+        { .id = STORAGE_ID, .name = "microSD", .root = ROOT },
+        { .id = INSTALL_STORAGE_ID, .name = "Install", .root = "install:", .is_install = true },
+    };
+    MtpSession *session = mtp_session_create(storages, 2);
     CHECK(session != NULL);
     if (session != NULL) {
         test_device_and_storage(session);
         test_browse_and_read(session, big);
         test_property_lists(session);
         test_writes(session, big);
+        test_install_storage(session);
         mtp_session_destroy(session);
     }
 

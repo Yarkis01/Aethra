@@ -33,7 +33,9 @@ typedef enum {
     /** An on and off switch, showing is_on. */
     DIALOG_CONTROL_SWITCH,
     /** A field showing value, typed with the keyboard of the console. */
-    DIALOG_CONTROL_FIELD
+    DIALOG_CONTROL_FIELD,
+    /** A field showing value, picked among a few with A. */
+    DIALOG_CONTROL_CHOICE
 } DialogControl;
 
 /**

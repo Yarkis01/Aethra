@@ -13,6 +13,7 @@
 #define SECTION_GENERAL "general"
 #define SECTION_HOMEBREW "homebrew"
 #define SECTION_FTP "ftp"
+#define SECTION_MTP "mtp"
 
 #define KEY_THEME "theme"
 #define KEY_LANGUAGE "language"
@@ -26,6 +27,8 @@
 #define KEY_USER "user"
 #define KEY_PASSWORD "password"
 #define KEY_READ_ONLY "read_only"
+#define KEY_INSTALL "install"
+#define KEY_INSTALL_TARGET "install_target"
 
 #define VALUE_TRUE "true"
 #define VALUE_FALSE "false"
@@ -36,6 +39,8 @@
 #define MAX_PORT 65535
 
 // Names written in the file, indexed by their enum value
+static const char *const INSTALL_TARGET_NAMES[SETTINGS_INSTALL_TARGET_COUNT] = { "sd_card", "console" };
+
 static const char *const THEME_NAMES[THEME_MODE_COUNT] = {
     [THEME_MODE_DARK] = "dark",
     [THEME_MODE_OLED] = "oled",
@@ -251,6 +256,16 @@ static void handle_entry(void *context, const char *section, const char *key, co
         return;
     }
 
+    if (strcmp(section, SECTION_MTP) == 0) {
+        if (strcmp(key, KEY_INSTALL) == 0) {
+            read_bool(&settings->is_mtp_install_enabled, value);
+        } else if (strcmp(key, KEY_INSTALL_TARGET) == 0) {
+            int target = find_name(INSTALL_TARGET_NAMES, SETTINGS_INSTALL_TARGET_COUNT, value);
+            if (target >= 0) settings->mtp_install_target = (SettingsInstallTarget)target;
+        }
+        return;
+    }
+
     // Each favorite and each hidden homebrew is its own "favorite = path" or "hidden = path" line
     if (strcmp(section, SECTION_HOMEBREW) != 0) return;
     if (strcmp(key, KEY_FAVORITE) == 0) add_path(get_favorites(settings), value);
@@ -281,7 +296,11 @@ static bool write_settings(FILE *file, const Settings *settings) {
         KEY_PORT " = %d\n"
         KEY_USER " = %s\n"
         KEY_PASSWORD " = %s\n"
-        KEY_READ_ONLY " = %s\n",
+        KEY_READ_ONLY " = %s\n"
+        "\n"
+        "[" SECTION_MTP "]\n"
+        KEY_INSTALL " = %s\n"
+        KEY_INSTALL_TARGET " = %s\n",
         THEME_NAMES[settings->theme],
         LANGUAGE_NAMES[settings->language],
         settings->is_animations_enabled ? VALUE_TRUE : VALUE_FALSE,
@@ -291,7 +310,9 @@ static bool write_settings(FILE *file, const Settings *settings) {
         settings->ftp_port,
         settings->ftp_user,
         settings->ftp_password,
-        settings->is_ftp_read_only ? VALUE_TRUE : VALUE_FALSE
+        settings->is_ftp_read_only ? VALUE_TRUE : VALUE_FALSE,
+        settings->is_mtp_install_enabled ? VALUE_TRUE : VALUE_FALSE,
+        INSTALL_TARGET_NAMES[settings->mtp_install_target]
     );
 
     return written > 0;
@@ -378,6 +399,8 @@ void settings_set_defaults(Settings *settings) {
     settings->ftp_user[0] = '\0';
     settings->ftp_password[0] = '\0';
     settings->is_ftp_read_only = false;
+    settings->is_mtp_install_enabled = true;
+    settings->mtp_install_target = SETTINGS_INSTALL_SD_CARD;
 }
 
 void settings_reset_keeping_homebrews(Settings *settings) {
@@ -398,7 +421,9 @@ bool settings_equals(const Settings *first, const Settings *second) {
         || first->ftp_port != second->ftp_port
         || strcmp(first->ftp_user, second->ftp_user) != 0
         || strcmp(first->ftp_password, second->ftp_password) != 0
-        || first->is_ftp_read_only != second->is_ftp_read_only) {
+        || first->is_ftp_read_only != second->is_ftp_read_only
+        || first->is_mtp_install_enabled != second->is_mtp_install_enabled
+        || first->mtp_install_target != second->mtp_install_target) {
         return false;
     }
 
@@ -464,7 +489,7 @@ const char *settings_get_tab_name(AppTab tab) {
 
 void settings_log(const Settings *settings) {
     LOG_INFO(
-        "Settings: theme %s, language %s, animations %s, sound effects %s, startup tab %s, screen off %d s, %d favorite(s), %d hidden homebrew(s), FTP port %d, %s, %s",
+        "Settings: theme %s, language %s, animations %s, sound effects %s, startup tab %s, screen off %d s, %d favorite(s), %d hidden homebrew(s), FTP port %d, %s, %s, MTP install %s to %s",
         THEME_NAMES[settings->theme],
         LANGUAGE_NAMES[settings->language],
         get_switch_name(settings->is_animations_enabled),
@@ -475,7 +500,9 @@ void settings_log(const Settings *settings) {
         settings->hidden_count,
         settings->ftp_port,
         settings->ftp_user[0] != '\0' ? "with a password" : "anonymous",
-        settings->is_ftp_read_only ? "read only" : "read and write"
+        settings->is_ftp_read_only ? "read only" : "read and write",
+        get_switch_name(settings->is_mtp_install_enabled),
+        INSTALL_TARGET_NAMES[settings->mtp_install_target]
     );
 }
 
@@ -498,4 +525,8 @@ void settings_log_changes(const Settings *before, const Settings *after) {
     if (strcmp(before->ftp_password, after->ftp_password) != 0) LOG_INFO("Setting FTP password changed");
     if (before->is_ftp_read_only != after->is_ftp_read_only)
         LOG_INFO("Setting FTP read only: %s", get_switch_name(after->is_ftp_read_only));
+    if (before->is_mtp_install_enabled != after->is_mtp_install_enabled)
+        LOG_INFO("Setting MTP install: %s", get_switch_name(after->is_mtp_install_enabled));
+    if (before->mtp_install_target != after->mtp_install_target)
+        LOG_INFO("Setting MTP install target: %s", INSTALL_TARGET_NAMES[after->mtp_install_target]);
 }

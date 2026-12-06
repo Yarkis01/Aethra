@@ -10,14 +10,15 @@
 /** Size of the blocks SHA-256 works on, in bytes. */
 #define SHA256_BLOCK_BYTES 64
 
+/** Room for the state of a hash, whichever implementation the platform uses. */
+#define SHA256_HASHER_WORDS 16
+
 /**
- * @brief State of a SHA-256 hash being computed in several parts.
+ * @brief State of a SHA-256 hash being computed in several parts. Its content belongs to the implementation:
+ * the code in C on desktop, the instructions of the processor on the Switch.
  */
 typedef struct {
-    uint32_t state[8];
-    uint64_t length;
-    uint8_t block[SHA256_BLOCK_BYTES];
-    size_t block_length;
+    uint64_t storage[SHA256_HASHER_WORDS];
 } Sha256Hasher;
 
 /**

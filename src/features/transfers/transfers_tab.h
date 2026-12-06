@@ -6,7 +6,7 @@
 
 #include "app/tab_context.h"
 #include "features/transfers/ftp_page.h"
-#include "features/transfers/mtp_server.h"
+#include "features/transfers/mtp_page.h"
 #include "platform/system_info.h"
 #include "ui/components/dialog.h"
 #include "ui/components/footer.h"
@@ -57,10 +57,9 @@ typedef struct {
     TextTexture ftp_description;
     TransfersLine ftp_lines[TRANSFERS_FTP_LINE_COUNT];
 
-    /** Running MTP server, NULL when stopped. */
-    MtpServer *mtp_server;
-    /** Last status shown on the card. */
-    MtpServerStatus mtp_status;
+    MtpPage mtp_page;
+    /** Options of the MTP server, opened with X on its card. */
+    Dialog mtp_options_dialog;
     TextTexture mtp_title;
     TextTexture mtp_subtitle;
     TextTexture mtp_description;

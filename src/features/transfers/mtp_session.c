@@ -18,6 +18,8 @@
 
 #include <SDL.h>
 
+#include "features/install/installer.h"
+#include "features/install/package_reader.h"
 #include "features/transfers/file_reader.h"
 #include "features/transfers/file_writer.h"
 #include "platform/platform.h"
@@ -69,6 +71,7 @@
 #define RESPONSE_INVALID_STORAGE_ID 0x2008
 #define RESPONSE_INVALID_OBJECT_HANDLE 0x2009
 #define RESPONSE_DEVICE_PROP_NOT_SUPPORTED 0x200A
+#define RESPONSE_INVALID_OBJECT_FORMAT_CODE 0x200B
 #define RESPONSE_STORE_FULL 0x200C
 #define RESPONSE_STORE_READ_ONLY 0x200E
 #define RESPONSE_ACCESS_DENIED 0x200F
@@ -165,6 +168,9 @@
 #define OBJECT_INFO_FORMAT_OFFSET 4
 #define OBJECT_INFO_SIZE_OFFSET 8
 #define OBJECT_INFO_NAME_OFFSET 52
+
+/** Files kept in the list of the install storage; the oldest one leaves first. */
+#define MAX_INSTALL_ENTRIES 64
 
 /** "YYYYMMDDThhmmss" and its terminator. */
 #define DATE_LENGTH 16
@@ -268,6 +274,16 @@ typedef struct {
     char path[MTP_PATH_LENGTH];
 } ObjectDetails;
 
+/**
+ * @brief File sent to the install storage. Nothing is written on the microSD: it only lives in the session, so that
+ * the PC sees what it sent.
+ */
+typedef struct {
+    uint32_t handle;
+    uint64_t size;
+    time_t added;
+} InstallEntry;
+
 struct MtpSession {
     MtpStorage storages[MTP_MAX_STORAGES];
     int storage_count;
@@ -281,6 +297,9 @@ struct MtpSession {
 
     /** Data and responses sent to the PC, of PLATFORM_USB_BUFFER_SIZE bytes. */
     uint8_t *buffer;
+
+    InstallEntry install_entries[MAX_INSTALL_ENTRIES];
+    int install_entry_count;
 
     /** Object announced by SendObjectInfo or SendObjectPropList, written by the next SendObject. */
     bool has_pending_object;
@@ -372,6 +391,7 @@ static uint32_t add_object(MtpSession *session, uint32_t storage_id, uint32_t pa
 static void clear_objects(MtpSession *session) {
     for (uint32_t index = 0; index < session->object_count; index++) free(session->objects[index].name);
     session->object_count = 0;
+    session->install_entry_count = 0;
     memset(session->buckets, 0, BUCKET_COUNT * sizeof(uint32_t));
 }
 
@@ -387,6 +407,58 @@ static const MtpStorage *find_storage(const MtpSession *session, uint32_t storag
     }
 
     return NULL;
+}
+
+/**
+ * @brief Tells whether a storage installs what it receives.
+ * @param session Session.
+ * @param storage_id Storage.
+ * @return true for the install storage.
+ */
+static bool is_install_storage(const MtpSession *session, uint32_t storage_id) {
+    const MtpStorage *storage = find_storage(session, storage_id);
+    return storage != NULL && storage->is_install;
+}
+
+/**
+ * @brief Finds a file of the install list.
+ * @param session Session.
+ * @param handle Handle of the file.
+ * @return Its index, -1 when it is not in the list.
+ */
+static int find_install_entry(const MtpSession *session, uint32_t handle) {
+    for (int index = 0; index < session->install_entry_count; index++) {
+        if (session->install_entries[index].handle == handle) return index;
+    }
+
+    return -1;
+}
+
+/**
+ * @brief Removes a file from the install list.
+ * @param session Session.
+ * @param handle Handle of the file.
+ */
+static void remove_install_entry(MtpSession *session, uint32_t handle) {
+    int index = find_install_entry(session, handle);
+    if (index < 0) return;
+
+    int moved = session->install_entry_count - index - 1;
+    memmove(&session->install_entries[index], &session->install_entries[index + 1], (size_t)moved * sizeof(InstallEntry));
+    session->install_entry_count--;
+}
+
+/**
+ * @brief Adds a file to the install list, or updates it. The oldest file leaves when the list is full.
+ * @param session Session.
+ * @param handle Handle of the file.
+ * @param size Its size.
+ */
+static void add_install_entry(MtpSession *session, uint32_t handle, uint64_t size) {
+    remove_install_entry(session, handle);
+    if (session->install_entry_count == MAX_INSTALL_ENTRIES) remove_install_entry(session, session->install_entries[0].handle);
+
+    session->install_entries[session->install_entry_count++] = (InstallEntry){ handle, size, time(NULL) };
 }
 
 /**
@@ -425,14 +497,26 @@ static bool build_object_path(const MtpSession *session, uint32_t handle, char *
 static bool read_details(const MtpSession *session, uint32_t handle, ObjectDetails *details) {
     if (!build_object_path(session, handle, details->path)) return false;
 
-    struct stat info;
-    if (stat(details->path, &info) != 0) return false;
-
     const MtpObject *object = get_object(session, handle);
     details->handle = handle;
     details->storage_id = object->storage_id;
     details->parent = object->parent;
     details->name = object->name;
+
+    // A file of the install storage is only in its list
+    if (is_install_storage(session, object->storage_id)) {
+        int index = find_install_entry(session, handle);
+        if (index < 0) return false;
+
+        details->is_folder = false;
+        details->size = session->install_entries[index].size;
+        details->modified = session->install_entries[index].added;
+        return true;
+    }
+
+    struct stat info;
+    if (stat(details->path, &info) != 0) return false;
+
     details->is_folder = S_ISDIR(info.st_mode);
     details->size = details->is_folder ? 0 : (uint64_t)info.st_size;
     details->modified = info.st_mtime;
@@ -473,6 +557,12 @@ static bool get_folder_path(const MtpSession *session, uint32_t storage_id, uint
  * @return false when the folder cannot be opened.
  */
 static bool collect_children(MtpSession *session, uint32_t storage_id, uint32_t parent, ByteBuffer *handles) {
+    // The install storage has no folders: its root lists the files sent to it
+    if (is_install_storage(session, storage_id)) {
+        for (int index = 0; parent == 0 && index < session->install_entry_count; index++) byte_buffer_append_u32(handles, session->install_entries[index].handle);
+        return parent == 0;
+    }
+
     char path[MTP_PATH_LENGTH];
     if (!get_folder_path(session, storage_id, parent, path)) return false;
 
@@ -759,6 +849,84 @@ static void add_sent(MtpSession *session, uint64_t sent) {
 }
 
 /**
+ * @brief Adds a transfer at the top of the status, the oldest one leaving when it is full. The file is then the
+ * one being copied.
+ * @param session Session.
+ * @param kind What the transfer does.
+ * @param name Name of the file.
+ * @param folder Folder of the file, empty for an installation.
+ * @param size Size of the file, 0 when unknown.
+ * @param storage Where an installation goes.
+ */
+static void begin_activity(MtpSession *session, MtpActivityKind kind, const char *name, const char *folder, uint64_t size, InstallStorage storage) {
+    SDL_LockMutex(session->mutex);
+    MtpStatus *status = &session->status;
+    int kept = status->activity_count < MTP_MAX_ACTIVITIES ? status->activity_count : MTP_MAX_ACTIVITIES - 1;
+    memmove(&status->activities[1], &status->activities[0], (size_t)kept * sizeof(MtpActivity));
+    status->activity_count = kept + 1;
+
+    MtpActivity *activity = &status->activities[0];
+    *activity = (MtpActivity){ .kind = kind, .state = MTP_ACTIVITY_RUNNING, .size = size, .storage = storage };
+    snprintf(activity->name, sizeof(activity->name), "%.*s", MTP_NAME_LENGTH - 1, name);
+    snprintf(activity->folder, sizeof(activity->folder), "%.*s", MTP_FOLDER_LENGTH - 1, folder);
+    status->is_transferring = true;
+    snprintf(status->transfer_name, sizeof(status->transfer_name), "%s", activity->name);
+    status->revision++;
+    SDL_UnlockMutex(session->mutex);
+}
+
+/**
+ * @brief Adds bytes copied to the transfer in progress, when one is shown.
+ * @param session Session.
+ * @param bytes Bytes copied.
+ */
+static void add_activity_progress(MtpSession *session, uint64_t bytes) {
+    SDL_LockMutex(session->mutex);
+    MtpStatus *status = &session->status;
+    if (status->is_transferring && status->activity_count > 0) status->activities[0].done += bytes;
+    SDL_UnlockMutex(session->mutex);
+}
+
+/**
+ * @brief Records how the transfer in progress ended; an installation also gives its title and what it held.
+ * @param session Session.
+ * @param is_done Whether it succeeded.
+ * @param installer Installation, NULL for a copy.
+ */
+static void end_activity(MtpSession *session, bool is_done, const Installer *installer) {
+    SDL_LockMutex(session->mutex);
+    MtpStatus *status = &session->status;
+    MtpActivity *activity = &status->activities[0];
+    activity->state = is_done ? MTP_ACTIVITY_DONE : MTP_ACTIVITY_FAILED;
+    activity->end_ticks = SDL_GetTicks();
+    if (activity->kind == MTP_ACTIVITY_INSTALL) activity->error = installer != NULL ? installer_get_error(installer) : INSTALL_ERROR_WRITE;
+    if (installer != NULL) {
+        snprintf(activity->title, sizeof(activity->title), "%.*s", MTP_NAME_LENGTH - 1, installer_get_name(installer));
+        snprintf(activity->version, sizeof(activity->version), "%.*s", MTP_VERSION_LENGTH - 1, installer_get_version(installer));
+        activity->install_kinds = installer_get_kinds(installer);
+    }
+
+    status->is_transferring = false;
+    status->transfer_name[0] = '\0';
+    status->revision++;
+    SDL_UnlockMutex(session->mutex);
+}
+
+/**
+ * @brief Writes the folder of a file the way homebrew paths are written, such as "sdmc:/switch/".
+ * @param session Session.
+ * @param details File.
+ * @param out Buffer of MTP_FOLDER_LENGTH bytes.
+ */
+static void format_shown_folder(const MtpSession *session, const ObjectDetails *details, char *out) {
+    const MtpStorage *storage = find_storage(session, details->storage_id);
+    const char *relative = storage != NULL ? details->path + strlen(storage->root) : details->path;
+    const char *name = strrchr(relative, '/');
+    int length = name != NULL ? (int)(name - relative) + 1 : 0;
+    snprintf(out, MTP_FOLDER_LENGTH, "sdmc:%.*s", length < MTP_FOLDER_LENGTH - 6 ? length : MTP_FOLDER_LENGTH - 6, relative);
+}
+
+/**
  * @brief Marks the session open or closed in the status.
  * @param session Session.
  * @param is_open Whether it is open.
@@ -837,6 +1005,7 @@ static bool send_file(MtpSession *session, const char *path, uint64_t offset, ui
         done += chunk;
         is_written = platform_usb_write(session->buffer, used + chunk, done == length, WRITE_TIMEOUT_MS);
         if (is_written) add_sent(session, chunk);
+        if (is_written) add_activity_progress(session, chunk);
         used = 0;
     } while (is_written && done < length);
 
@@ -914,6 +1083,19 @@ static bool handle_get_storage_ids(MtpSession *session) {
 }
 
 /**
+ * @brief Reads the size and free space behind a storage: the console memory for an install drive aimed at it,
+ * the microSD otherwise.
+ * @param storage Storage.
+ * @param total Receives the size, in bytes.
+ * @param free_space Receives the free space, in bytes.
+ * @return false when they cannot be read.
+ */
+static bool read_storage_space(const MtpStorage *storage, uint64_t *total, uint64_t *free_space) {
+    bool is_console = storage->is_install && storage->install_storage == INSTALL_STORAGE_NAND;
+    return is_console ? platform_read_console_space(total, free_space) : platform_read_sd_space(total, free_space);
+}
+
+/**
  * @brief Answers GetStorageInfo: kind, access, size and name of a storage.
  * @param session Session.
  * @return false when the USB port failed.
@@ -924,7 +1106,7 @@ static bool handle_get_storage_info(MtpSession *session) {
 
     uint64_t total = 0;
     uint64_t free_space = 0;
-    platform_read_sd_space(&total, &free_space);
+    read_storage_space(storage, &total, &free_space);
 
     ByteBuffer buffer;
     byte_buffer_init(&buffer);
@@ -1079,9 +1261,14 @@ static bool handle_get_object(MtpSession *session) {
     ObjectDetails details;
     bool is_file = read_details(session, session->command.parameters[0], &details) && !details.is_folder;
     if (!is_file) return send_response(session, RESPONSE_INVALID_OBJECT_HANDLE);
+    if (is_install_storage(session, details.storage_id)) return send_response(session, RESPONSE_ACCESS_DENIED);
 
+    char folder[MTP_FOLDER_LENGTH];
+    format_shown_folder(session, &details, folder);
     Uint64 start = SDL_GetTicks64();
+    begin_activity(session, MTP_ACTIVITY_SENT, details.name, folder, details.size, INSTALL_STORAGE_SD_CARD);
     bool is_sent = send_object(session, &details, 0, details.size, false);
+    end_activity(session, is_sent, NULL);
 
     double seconds = (double)(SDL_GetTicks64() - start) / 1000.0;
     double megabytes = (double)details.size / BYTES_PER_MEGABYTE;
@@ -1101,6 +1288,7 @@ static bool handle_get_partial_object(MtpSession *session, bool is_64_bits) {
     ObjectDetails details;
     bool is_file = read_details(session, parameters[0], &details) && !details.is_folder;
     if (!is_file) return send_response(session, RESPONSE_INVALID_OBJECT_HANDLE);
+    if (is_install_storage(session, details.storage_id)) return send_response(session, RESPONSE_ACCESS_DENIED);
 
     uint64_t offset = is_64_bits ? parameters[1] | ((uint64_t)parameters[2] << 32) : parameters[1];
     uint64_t asked = is_64_bits ? parameters[3] : parameters[2];
@@ -1676,6 +1864,10 @@ static uint16_t create_object(MtpSession *session, uint32_t storage_id, uint32_t
     if (storage->is_read_only) return RESPONSE_STORE_READ_ONLY;
     if (!is_valid_name(name)) return RESPONSE_INVALID_DATASET;
 
+    PackageFormat package_format;
+    bool is_package = format != FORMAT_ASSOCIATION && package_get_format(name, &package_format);
+    if (storage->is_install && !is_package) return RESPONSE_INVALID_OBJECT_FORMAT_CODE;
+
     char path[MTP_PATH_LENGTH];
     if (!build_child_path(session, storage_id, parent, name, path)) return RESPONSE_INVALID_DATASET;
 
@@ -1685,11 +1877,14 @@ static uint16_t create_object(MtpSession *session, uint32_t storage_id, uint32_t
     } else {
         uint64_t total = 0;
         uint64_t free_space = 0;
-        if (size != SIZE_UNKNOWN && platform_read_sd_space(&total, &free_space) && size > free_space) return RESPONSE_STORE_FULL;
+        if (size != SIZE_UNKNOWN && read_storage_space(storage, &total, &free_space) && size > free_space) return RESPONSE_STORE_FULL;
     }
 
     *handle = add_object(session, storage_id, parent, name);
     if (*handle == 0) return RESPONSE_GENERAL_ERROR;
+
+    // The PC looks at the file it announced before sending it: it shows in the list until it fails
+    if (storage->is_install) add_install_entry(session, *handle, size == SIZE_UNKNOWN ? 0 : size);
 
     session->has_pending_object = format != FORMAT_ASSOCIATION;
     session->pending_handle = *handle;
@@ -1808,6 +2003,7 @@ typedef struct {
 static bool feed_writer(void *context, const uint8_t *data, size_t size) {
     WriterFeed *feed = context;
     add_received(feed->session, size);
+    add_activity_progress(feed->session, size);
 
     while (size > 0) {
         if (feed->block == NULL) {
@@ -1847,6 +2043,64 @@ static void log_received(const char *path, const char *state, uint64_t bytes, Ui
 }
 
 /**
+ * @brief Gives one block to the installation, from the thread of the writer.
+ * @param context Installer.
+ * @param data Bytes of the block.
+ * @param size Number of bytes.
+ * @return false when the installation refused it.
+ */
+static bool feed_installer(void *context, const uint8_t *data, size_t size) {
+    return installer_feed(context, data, size);
+}
+
+/**
+ * @brief Installs a file sent to the install storage as its bytes come: nothing is written on the microSD.
+ * @param session Session.
+ * @param handle Handle of the file, announced just before.
+ * @return false when the USB port failed.
+ */
+static bool receive_install(MtpSession *session, uint32_t handle) {
+    const MtpObject *object = get_object(session, handle);
+    char name[NAME_LENGTH];
+    snprintf(name, sizeof(name), "%s", object->name);
+
+    PackageFormat format = PACKAGE_FORMAT_NSP;
+    package_get_format(name, &format);
+    InstallStorage storage = find_storage(session, object->storage_id)->install_storage;
+    Installer *installer = installer_begin(format, storage);
+    begin_activity(session, MTP_ACTIVITY_INSTALL, name, "", session->pending_size == SIZE_UNKNOWN ? 0 : session->pending_size, storage);
+    FileWriter *writer = installer != NULL ? file_writer_start_sink(feed_installer, installer, PLATFORM_USB_BUFFER_SIZE) : NULL;
+
+    Uint64 start = SDL_GetTicks64();
+    bool is_consumed = false;
+    uint64_t received = 0;
+    WriterFeed feed = { session, writer, NULL, 0 };
+    bool is_read = receive_data(session, session->pending_size, writer != NULL ? feed_writer : consume_nothing, &feed, &is_consumed, &received);
+    if (feed.block != NULL) file_writer_commit(writer, feed.used);
+
+    // Once every byte is in, the contents are checked and the title recorded
+    double install_seconds = 0.0;
+    bool is_fed = writer != NULL && file_writer_finish(writer, &install_seconds) && is_consumed;
+    bool is_complete = session->pending_size == SIZE_UNKNOWN || received == session->pending_size;
+    bool is_installed = is_read && is_fed && is_complete && installer_finish(installer);
+
+    double seconds = (double)(SDL_GetTicks64() - start) / 1000.0;
+    double megabytes = (double)received / BYTES_PER_MEGABYTE;
+    const char *state = is_installed ? "installed" : "not installed";
+    double speed = seconds > 0.0 ? megabytes / seconds : 0.0;
+    LOG_INFO("MTP: %s %s, %.1f MB in %.1f s, %.2f MB/s, %.1f s installing", name, state, megabytes, seconds, speed, install_seconds);
+    if (!is_installed) LOG_ERROR("MTP: installation of %s failed, reason %d", name, installer != NULL ? (int)installer_get_error(installer) : -1);
+    end_activity(session, is_installed, installer);
+    installer_free(installer);
+
+    if (!is_installed) remove_install_entry(session, handle);
+    if (is_installed) add_install_entry(session, handle, received);
+    if (!is_read) return false;
+
+    return send_response(session, is_installed ? RESPONSE_OK : RESPONSE_GENERAL_ERROR);
+}
+
+/**
  * @brief Answers SendObject: the content of the file announced just before, written to the microSD.
  * @param session Session.
  * @return false when the USB port failed.
@@ -1865,6 +2119,8 @@ static bool handle_send_object(MtpSession *session) {
     }
 
     const MtpObject *object = get_object(session, session->pending_handle);
+    if (is_install_storage(session, object->storage_id)) return receive_install(session, session->pending_handle);
+
     details.storage_id = object->storage_id;
     const char *shown_path = get_shown_path(session, &details);
 
@@ -1875,6 +2131,10 @@ static bool handle_send_object(MtpSession *session) {
     if (writer == NULL && file != NULL) fclose(file);
 
     Uint64 start = SDL_GetTicks64();
+    char folder[MTP_FOLDER_LENGTH];
+    format_shown_folder(session, &details, folder);
+    uint64_t announced = session->pending_size == SIZE_UNKNOWN ? 0 : session->pending_size;
+    begin_activity(session, MTP_ACTIVITY_RECEIVED, object->name, folder, announced, INSTALL_STORAGE_SD_CARD);
     WriterFeed feed = { session, writer, NULL, 0 };
     bool is_read = receive_data(session, session->pending_size, writer != NULL ? feed_writer : consume_nothing, &feed, &is_consumed, &received);
     if (feed.block != NULL) file_writer_commit(writer, feed.used);
@@ -1884,6 +2144,7 @@ static bool handle_send_object(MtpSession *session) {
     bool is_complete = session->pending_size == SIZE_UNKNOWN || received == session->pending_size;
     bool is_done = is_read && is_written && is_complete;
     if (!is_done) remove(details.path);
+    end_activity(session, is_done, NULL);
 
     const char *state = "received";
     if (!is_read) state = "not received, the PC stopped sending";
@@ -1908,6 +2169,12 @@ static bool handle_delete_object(MtpSession *session) {
 
     const MtpStorage *storage = find_storage(session, details.storage_id);
     if (storage->is_read_only) return send_response(session, RESPONSE_STORE_READ_ONLY);
+
+    // A file of the install list only leaves the list: the title stays installed
+    if (storage->is_install) {
+        remove_install_entry(session, details.handle);
+        return send_response(session, RESPONSE_OK);
+    }
 
     if (!delete_tree(details.path, details.is_folder)) {
         LOG_ERROR("MTP: %s cannot be deleted", get_shown_path(session, &details));
@@ -1966,6 +2233,7 @@ static bool handle_move_object(MtpSession *session) {
 
     const MtpStorage *storage = find_storage(session, details.storage_id);
     if (storage->is_read_only) return send_response(session, RESPONSE_STORE_READ_ONLY);
+    if (storage->is_install) return send_response(session, RESPONSE_ACCESS_DENIED);
     if (parameters[1] != details.storage_id) return send_response(session, RESPONSE_OPERATION_NOT_SUPPORTED);
 
     uint32_t parent = parameters[2] == ROOT_FOLDER ? 0 : parameters[2];
@@ -2002,6 +2270,7 @@ static bool handle_set_object_prop_value(MtpSession *session) {
     if (find_property(code) == NULL) return send_response(session, RESPONSE_INVALID_OBJECT_PROP_CODE);
     if (code != PROPERTY_OBJECT_FILE_NAME) return send_response(session, RESPONSE_ACCESS_DENIED);
     if (find_storage(session, details.storage_id)->is_read_only) return send_response(session, RESPONSE_STORE_READ_ONLY);
+    if (is_install_storage(session, details.storage_id)) return send_response(session, RESPONSE_ACCESS_DENIED);
     if (!is_valid) return send_response(session, RESPONSE_INVALID_DATASET);
 
     return send_response(session, relocate_object(session, &details, details.parent, name));

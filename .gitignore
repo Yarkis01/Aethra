@@ -14,3 +14,7 @@ build/
 .vscode/
 .idea/
 *.swp
+
+# Local instructions for AI assistants, not part of the project
+CLAUDE.md
+.claude/

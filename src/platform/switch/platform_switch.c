@@ -383,6 +383,12 @@ void platform_get_status(PlatformStatus *status) {
 }
 
 void platform_set_backlight(bool is_on) {
+    // Through the applet service, the backlight is off for Aethra only: the system lights it again on the HOME menu
+    Result result = appletSetLcdBacklightOffEnabled(!is_on);
+    if (R_SUCCEEDED(result)) return;
+
+    // lbl sets the backlight of the whole console, which stays off after leaving Aethra
+    LOG_WARN("The applet service cannot set the backlight (0x%X), lbl is used instead", (unsigned int)result);
     if (!s_is_lbl_ready) return;
 
     if (is_on) lblSwitchBacklightOn(0);

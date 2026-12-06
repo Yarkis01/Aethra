@@ -24,6 +24,8 @@
 
 /** Longest frame taken into account, so that animations do not jump after a pause. */
 #define MAX_DELTA_TIME 0.1f
+/** Pause between two frames past which Aethra was suspended by the system (HOME menu, sleep), in seconds. */
+#define SUSPEND_GAP 1.0f
 
 /** Gap between the header and the tab bar. */
 #define TAB_BAR_MARGIN_TOP 16
@@ -432,6 +434,28 @@ static bool has_user_input(uint32_t actions, const PlatformInput *input) {
 }
 
 /**
+ * @brief Checks whether a frame holds an input that turns the screen back on: a button or a touch.
+ *
+ * A stick does not count: brushed or drifting, it would light the screen up by mistake.
+ *
+ * @param actions Bit mask of the triggered actions.
+ * @param input Input state of the frame.
+ * @return true if a button was pressed or the screen touched.
+ */
+static bool is_wake_input(uint32_t actions, const PlatformInput *input) {
+    const uint32_t directions = (1u << ACTION_UP) | (1u << ACTION_DOWN) | (1u << ACTION_LEFT) | (1u << ACTION_RIGHT);
+    const uint32_t pad = (1u << CONTROLLER_BUTTON_UP)
+        | (1u << CONTROLLER_BUTTON_DOWN)
+        | (1u << CONTROLLER_BUTTON_LEFT)
+        | (1u << CONTROLLER_BUTTON_RIGHT);
+
+    // A direction only counts when it comes from the directional buttons
+    if ((actions & directions) != 0 && (input->controller.held_buttons & pad) == 0) actions &= ~directions;
+
+    return has_user_input(actions, input);
+}
+
+/**
  * @brief Reads the inputs of the frame and dispatches them.
  * @param app Application.
  * @param delta_time Time elapsed since the previous frame, in seconds.
@@ -447,17 +471,18 @@ static void app_handle_input(App *app, float delta_time) {
     }
 
     uint32_t actions = navigation_update(&app->navigation, input.held_actions, delta_time);
-    if (has_user_input(actions, &input)) {
-        app->idle_time = 0.0f;
 
-        // The input that wakes the screen up does nothing else, so that nothing happens unseen
-        if (app->is_screen_off) {
+    // While the screen is off, no input runs: nothing happens unseen, and the one that wakes it up does nothing else
+    if (app->is_screen_off) {
+        if (is_wake_input(actions, &input)) {
             LOG_INFO("Screen on");
             app_turn_screen_on(app);
             app->pointer.is_down = false;
-            return;
         }
+        return;
     }
+
+    if (has_user_input(actions, &input)) app->idle_time = 0.0f;
 
     app_handle_actions(app, actions);
     for (int index = 0; index < input.pointer_event_count; index++) {
@@ -647,8 +672,15 @@ int app_run(void) {
 
     while (app->is_running && platform_is_running()) {
         Uint64 counter = SDL_GetPerformanceCounter();
-        float delta_time = math_clamp((float)(counter - previous_counter) / (float)frequency, 0.0f, MAX_DELTA_TIME);
+        float elapsed = (float)(counter - previous_counter) / (float)frequency;
+        float delta_time = math_clamp(elapsed, 0.0f, MAX_DELTA_TIME);
         previous_counter = counter;
+
+        // The system restores the screen state of Aethra when it comes back: the user left it, so it shows again
+        if (elapsed >= SUSPEND_GAP && app->is_screen_off) {
+            LOG_INFO("Screen on: back after %.1f s away", elapsed);
+            app_turn_screen_on(app);
+        }
 
         app_handle_input(app, delta_time);
         app_update(app, delta_time);

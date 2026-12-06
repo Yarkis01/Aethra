@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.0](https://github.com/Yarkis01/Aethra/compare/v0.1.0...v0.2.0) (2026-12-06)
+
+
+### Features
+
+* group the homebrew options and delete homebrews from the microSD ([f05d650](https://github.com/Yarkis01/Aethra/commit/f05d6504d03b9f5bf0dc62e0868ee8e32cfeff5c))
+* install games over MTP and show the transfers on an MTP page ([4ca7fa8](https://github.com/Yarkis01/Aethra/commit/4ca7fa8a4fbd22f79468d3dd9c3470fdc80f28aa))
+* install NSP and XCI files sent to an FTP install folder ([d6176c3](https://github.com/Yarkis01/Aethra/commit/d6176c3f39e11e76cd04ff10fa325d2913ffb8fe))
+* keep the transfers running behind the HOME menu and confirm quitting ([2261c19](https://github.com/Yarkis01/Aethra/commit/2261c19ccef29861f3d21e2ec39bcda83691810e))
+* restart into a Hekate boot entry from the power menu ([c924129](https://github.com/Yarkis01/Aethra/commit/c924129d622702d0587e0a90aff873d72d05b3a0))
+* restart into Hekate UMS from a new transfers tab ([c348092](https://github.com/Yarkis01/Aethra/commit/c34809267a3c836d0207726491a065e5432dd9fa))
+* share the microSD over FTP from the transfers tab ([d20ea76](https://github.com/Yarkis01/Aethra/commit/d20ea760fd1a0c16db403b8b599ed6885cb8506e))
+* share the microSD over MTP from the transfers tab ([5312ac2](https://github.com/Yarkis01/Aethra/commit/5312ac2cc3b87bbf2fd4251dc49bcc67edab5709))
+* show the album over MTP and follow the cancels of the PC ([a3182ce](https://github.com/Yarkis01/Aethra/commit/a3182ce6dc79980d98bae71ba1f3d8aa007609d9))
+* show the microSD, the install folder and the album at the FTP root ([aafea64](https://github.com/Yarkis01/Aethra/commit/aafea6432cd2931f7987eafd8304173152bf05c3))
+
+
+### Bug Fixes
+
+* do not wake the screen with the sticks ([f169fc8](https://github.com/Yarkis01/Aethra/commit/f169fc8a1520121d83e5cdb86865c0448a1fa3c3))
+* keep the screen on when leaving Aethra with the screen off ([eb53248](https://github.com/Yarkis01/Aethra/commit/eb53248cdf6c0faffe4f8a687bafd8061fd52151))
+* show the right folder and the speed of FTP transfers ([89d74bc](https://github.com/Yarkis01/Aethra/commit/89d74bcbdb58d619824f091cc3222c72b781608a))
+* turn the screen back on when returning to Aethra ([00d46ec](https://github.com/Yarkis01/Aethra/commit/00d46ecf8a8f2ccdae6915381c6c8d766762561d))
+
 ## 0.1.0 (2026-12-05)
 
 

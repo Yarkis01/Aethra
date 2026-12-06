@@ -54,6 +54,7 @@ set(COMMON_SOURCES
     src/features/transfers/mtp_page.c
     src/features/transfers/mtp_server.c
     src/features/transfers/mtp_session.c
+    src/features/transfers/transfer_speed.c
     src/features/transfers/transfers_tab.c
     src/shared/audio/dsp_adpcm.c
     src/shared/audio/sound_archive.c

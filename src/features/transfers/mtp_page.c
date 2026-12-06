@@ -7,6 +7,7 @@
 #include <SDL.h>
 
 #include "features/transfers/install_texts.h"
+#include "features/transfers/transfer_speed.h"
 #include "platform/platform.h"
 #include "shared/format.h"
 #include "shared/i18n/i18n.h"
@@ -84,10 +85,6 @@
 #define JUST_NOW_SECONDS 5
 #define SECONDS_PER_MINUTE 60
 #define SECONDS_PER_HOUR 3600
-/** Weight of the newest reading in the speed shown, which smooths the jumps between two readings. */
-#define SPEED_SMOOTHING 0.4
-/** Speed below which nothing is moving anymore, in bytes per second. */
-#define SPEED_FLOOR 1024.0
 
 #define TEXT_LENGTH 256
 /** Letters of the tile that stands for a game. */
@@ -206,27 +203,7 @@ static SDL_Color pick_tile_color(const char *name) {
 static void format_amount_speed(uint64_t bytes, double speed, char *out, size_t length) {
     char amount[64];
     format_size(amount, sizeof(amount), bytes);
-    if (speed < SPEED_FLOOR) {
-        snprintf(out, length, "%s", amount);
-        return;
-    }
-
-    char rate[32];
-    format_size(rate, sizeof(rate), (uint64_t)speed);
-    snprintf(out, length, i18n_get(STR_MTP_AMOUNT_SPEED_FORMAT), amount, rate);
-}
-
-/**
- * @brief Measures a speed from two readings, smoothed with the previous one. It falls to 0 once nothing moves.
- * @param speed Speed, updated.
- * @param previous Bytes at the previous reading.
- * @param current Bytes now.
- * @param seconds Time between the two readings.
- */
-static void update_speed(double *speed, uint64_t previous, uint64_t current, double seconds) {
-    double instant = current > previous && seconds > 0.0 ? (double)(current - previous) / seconds : 0.0;
-    *speed = *speed < SPEED_FLOOR ? instant : *speed * (1.0 - SPEED_SMOOTHING) + instant * SPEED_SMOOTHING;
-    if (instant == 0.0 && *speed < SPEED_FLOOR * 64.0) *speed = 0.0;
+    transfer_speed_format(amount, speed, out, length);
 }
 
 /**
@@ -276,12 +253,10 @@ static void format_detail(const MtpActivity *activity, double speed, char *out, 
     if (is_running && activity->size > 0) format_size_ratio(amount, sizeof(amount), activity->done, activity->size);
     else format_size(amount, sizeof(amount), activity->done);
 
-    if (is_running && speed >= SPEED_FLOOR) {
-        char rate[32];
+    if (is_running) {
         char ratio[96];
-        format_size(rate, sizeof(rate), (uint64_t)speed);
         snprintf(ratio, sizeof(ratio), "%s", amount);
-        snprintf(amount, sizeof(amount), i18n_get(STR_MTP_AMOUNT_SPEED_FORMAT), ratio, rate);
+        transfer_speed_format(ratio, speed, amount, sizeof(amount));
     }
 
     if (activity->kind != MTP_ACTIVITY_INSTALL) {
@@ -481,8 +456,8 @@ void mtp_page_update(MtpPage *page, TabContext *context, float delta_time) {
     double seconds = page->poll_time;
     page->poll_time = 0.0f;
     mtp_server_get_status(page->server, &page->status);
-    update_speed(&page->received_speed, page->last_received, page->status.session.received, seconds);
-    update_speed(&page->sent_speed, page->last_sent, page->status.session.sent, seconds);
+    transfer_speed_update(&page->received_speed, page->last_received, page->status.session.received, seconds);
+    transfer_speed_update(&page->sent_speed, page->last_sent, page->status.session.sent, seconds);
     page->last_received = page->status.session.received;
     page->last_sent = page->status.session.sent;
 

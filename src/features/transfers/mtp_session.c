@@ -1065,7 +1065,10 @@ static void format_shown_folder(const MtpSession *session, const ObjectDetails *
     const char *relative = storage != NULL ? details->path + strlen(storage->root) : details->path;
     const char *name = strrchr(relative, '/');
     int length = name != NULL ? (int)(name - relative) + 1 : 0;
-    snprintf(out, MTP_FOLDER_LENGTH, "sdmc:%.*s", length < MTP_FOLDER_LENGTH - 6 ? length : MTP_FOLDER_LENGTH - 6, relative);
+    // The album has no path on the microSD: its folders are shown under its name, such as "Album/Game/"
+    const char *prefix = storage != NULL && storage->is_album ? storage->name : "sdmc:";
+    int room = MTP_FOLDER_LENGTH - 1 - (int)strlen(prefix);
+    snprintf(out, MTP_FOLDER_LENGTH, "%s%.*s", prefix, length < room ? length : room, relative);
 }
 
 /**

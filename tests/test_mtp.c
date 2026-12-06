@@ -723,6 +723,11 @@ static void test_album(void) {
     for (size_t index = 0; is_matching && index < VIDEO_SIZE; index++) is_matching = answer.data[index] == get_album_byte(&ALBUM_FILES[1], index);
     CHECK(is_matching);
 
+    // The activity shows the folder of the game under the album, not on the microSD
+    MtpStatus status;
+    mtp_session_get_status(session, &status);
+    CHECK_STR_EQ(status.activities[0].folder, "Album/0100000000001000/");
+
     // Two screenshots of the same second keep apart
     listing = run(session, OPERATION_GET_OBJECT_HANDLES, root, 3);
     uint32_t game_b = find_handle(session, &listing, "0100000000002000");

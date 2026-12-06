@@ -48,6 +48,12 @@ typedef struct {
     bool is_read_only;
 
     FtpStatus status;
+    /** Speed of each transfer of the status, in bytes per second, at the same index. */
+    double speeds[FTP_MAX_ACTIVITIES];
+    /** Transfers of the previous reading and their bytes, to measure the speeds. */
+    uint32_t last_ids[FTP_MAX_ACTIVITIES];
+    uint64_t last_transferred[FTP_MAX_ACTIVITIES];
+    int last_count;
     /** Revision of the status the texts show. */
     uint32_t shown_revision;
     /** Time since the status was last read, in seconds. */

@@ -1,4 +1,4 @@
-"""Encodes StartupMovie.gif from the frames drawn by make_logo.ps1.
+"""Encodes startup.gif from the frames drawn by make_logo.ps1.
 
 Pure standard library: reads the 32-bit BMP frames, keeps transparency on a black matte
 (the startup screen of the console is black), and writes a looping GIF with LZW compression.
@@ -13,7 +13,7 @@ import struct
 import sys
 
 FRAMES_DIRECTORY = "build/forwarder-logo"
-OUTPUT_PATH = "assets/forwarder/StartupMovie.gif"
+OUTPUT_PATH = "assets/forwarder/startup.gif"
 FRAME_DELAY_CENTISECONDS = 8
 ALPHA_THRESHOLD = 96
 TRANSPARENT_INDEX = 0

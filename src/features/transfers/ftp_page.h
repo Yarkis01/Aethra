@@ -46,8 +46,6 @@ typedef struct {
     char network_name[SYSTEM_INFO_TEXT_LENGTH];
     char user[FTP_CREDENTIAL_LENGTH];
     bool is_read_only;
-    /** Name of the install folder, as the clients see it. */
-    char install_folder[FTP_INSTALL_FOLDER_LENGTH];
 
     FtpStatus status;
     /** Revision of the status the texts show. */

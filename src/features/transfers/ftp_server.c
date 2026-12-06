@@ -21,8 +21,10 @@
 
 #include <SDL.h>
 
+#include "features/transfers/album_index.h"
 #include "features/transfers/file_reader.h"
 #include "features/transfers/file_writer.h"
+#include "platform/album.h"
 #include "platform/network.h"
 #include "platform/platform.h"
 #include "shared/logger.h"
@@ -118,7 +120,49 @@ struct FtpServer {
     FtpStatus status;
     uint32_t next_activity_id;
     FtpSession sessions[MAX_SESSIONS];
+    /** The album service is open: the root shows the album. */
+    bool is_album_open;
+    /** Guards the album service, which reads one file at a time for every session, and the index. */
+    SDL_mutex *album_mutex;
+    bool is_album_listed;
+    AlbumIndex album;
 };
+
+/**
+ * @brief What a path seen by the client leads to.
+ */
+typedef enum {
+    PLACE_MISSING,
+    /** "/", whose folders only exist for the clients. */
+    PLACE_ROOT,
+    /** "/microSD" and what it holds: real files. */
+    PLACE_SD,
+    PLACE_INSTALL_FOLDER,
+    /** A file sent to the install folder, installed instead of written. */
+    PLACE_INSTALL_FILE,
+    PLACE_ALBUM_FOLDER,
+    /** Folder of a game of the album. */
+    PLACE_ALBUM_GAME,
+    /** Screenshot or video of the album. */
+    PLACE_ALBUM_FILE
+} PlaceKind;
+
+/**
+ * @brief Path seen by the client, located.
+ */
+typedef struct {
+    PlaceKind kind;
+    /** Real path, for PLACE_SD. */
+    char real_path[REAL_PATH_LENGTH];
+    /** "/microSD" itself, which can be neither renamed nor deleted. */
+    bool is_sd_root;
+    /** Game, for PLACE_ALBUM_GAME. */
+    uint64_t album_application_id;
+    /** Date of the folder of the game, for PLACE_ALBUM_GAME. */
+    time_t album_date;
+    /** Copy of the file, for PLACE_ALBUM_FILE: the album may be listed again while it is read. */
+    PlatformAlbumFile album_file;
+} Place;
 
 /**
  * @brief Handles one command of a client.
@@ -342,23 +386,109 @@ static void set_activity_start(FtpServer *server, uint32_t id, uint64_t offset) 
 // Files of the microSD
 
 /**
- * @brief Builds the real path of a path seen by the client.
- * @param server Server holding the root.
+ * @brief Tells whether a path is a folder of the root or lies inside it.
  * @param path Resolved path.
- * @param out Buffer of REAL_PATH_LENGTH bytes.
+ * @param folder Name of the folder of the root.
+ * @return What follows the folder in the path, empty or starting with a slash; NULL when the path lies elsewhere.
  */
-static void build_real_path(FtpServer *server, const char *path, char *out) {
-    snprintf(out, REAL_PATH_LENGTH, "%s%s", server->config.root, path);
+static const char *match_root_folder(const char *path, const char *folder) {
+    size_t length = strlen(folder);
+    if (path[0] != '/' || strncmp(path + 1, folder, length) != 0) return NULL;
+
+    const char *rest = path + 1 + length;
+    return rest[0] == '\0' || rest[0] == '/' ? rest : NULL;
 }
 
 /**
- * @brief Tells whether a path is the install folder, which only exists for the clients.
+ * @brief Lists the album the first time a session looks into it. The album mutex must be held.
+ * @param server Server.
+ */
+static void list_album_once(FtpServer *server) {
+    if (server->is_album_listed) return;
+
+    album_index_build(&server->album);
+    server->is_album_listed = true;
+}
+
+/**
+ * @brief Locates a path inside the album: a game folder, or a file of one.
+ * @param server Server.
+ * @param rest Path after "/Album", empty or starting with a slash.
+ * @param place Place to fill; left missing when the game or the file does not exist.
+ */
+static void locate_in_album(FtpServer *server, const char *rest, Place *place) {
+    if (rest[0] == '\0') {
+        place->kind = PLACE_ALBUM_FOLDER;
+        return;
+    }
+
+    // "/game" or "/game/file", nothing deeper
+    const char *file_name = strchr(rest + 1, '/');
+    size_t game_length = file_name != NULL ? (size_t)(file_name - rest - 1) : strlen(rest + 1);
+    char game_name[ALBUM_NAME_LENGTH];
+    if (game_length >= sizeof(game_name) || (file_name != NULL && strchr(file_name + 1, '/') != NULL)) return;
+
+    memcpy(game_name, rest + 1, game_length);
+    game_name[game_length] = '\0';
+
+    SDL_LockMutex(server->album_mutex);
+    list_album_once(server);
+    int game = album_index_find_game(&server->album, game_name);
+    int file = game >= 0 && file_name != NULL ? album_index_find_file(&server->album, game, file_name + 1) : -1;
+    if (game >= 0 && file_name == NULL) {
+        place->kind = PLACE_ALBUM_GAME;
+        place->album_application_id = server->album.games[game].application_id;
+        place->album_date = server->album.games[game].newest;
+    } else if (file >= 0) {
+        place->kind = PLACE_ALBUM_FILE;
+        place->album_file = server->album.files[file];
+    }
+
+    SDL_UnlockMutex(server->album_mutex);
+}
+
+/**
+ * @brief Locates a path seen by the client among the folders of the root.
  * @param server Server.
  * @param path Resolved path.
- * @return true for the install folder.
+ * @param place Place to fill.
  */
-static bool is_install_folder(const FtpServer *server, const char *path) {
-    return server->config.install_folder[0] != '\0' && path[0] == '/' && strcmp(path + 1, server->config.install_folder) == 0;
+static void locate(FtpServer *server, const char *path, Place *place) {
+    place->kind = PLACE_MISSING;
+    place->is_sd_root = false;
+    if (strcmp(path, "/") == 0) {
+        place->kind = PLACE_ROOT;
+        return;
+    }
+
+    const char *rest = match_root_folder(path, FTP_SD_FOLDER);
+    if (rest != NULL) {
+        // The root of the microSD keeps its slash: "sdmc:" alone is no folder
+        place->kind = PLACE_SD;
+        place->is_sd_root = rest[0] == '\0';
+        snprintf(place->real_path, sizeof(place->real_path), "%s%s", server->config.root, place->is_sd_root ? "/" : rest);
+        return;
+    }
+
+    rest = server->config.is_install_shown ? match_root_folder(path, FTP_INSTALL_FOLDER) : NULL;
+    if (rest != NULL) {
+        // Files go right in the install folder, without subfolders
+        if (rest[0] == '\0') place->kind = PLACE_INSTALL_FOLDER;
+        else if (strchr(rest + 1, '/') == NULL) place->kind = PLACE_INSTALL_FILE;
+        return;
+    }
+
+    rest = server->is_album_open ? match_root_folder(path, FTP_ALBUM_FOLDER) : NULL;
+    if (rest != NULL) locate_in_album(server, rest, place);
+}
+
+/**
+ * @brief Tells whether a place is a file or folder of the microSD that can be changed: anything but its root.
+ * @param place Located path.
+ * @return true inside the microSD.
+ */
+static bool is_changeable(const Place *place) {
+    return place->kind == PLACE_SD && !place->is_sd_root;
 }
 
 /**
@@ -372,28 +502,60 @@ static void fill_virtual_folder(struct stat *info) {
 }
 
 /**
+ * @brief Fills the information of a screenshot or video of the album.
+ * @param info Information to fill.
+ * @param file Album file.
+ */
+static void fill_album_file(struct stat *info, const PlatformAlbumFile *file) {
+    memset(info, 0, sizeof(*info));
+    info->st_mode = S_IFREG;
+    info->st_size = (off_t)file->size;
+    info->st_mtime = album_get_date(file);
+}
+
+/**
+ * @brief Reads the information of a located path.
+ * @param place Located path.
+ * @param info Information to fill.
+ * @return false when the path does not exist.
+ */
+static bool read_place_info(const Place *place, struct stat *info) {
+    switch (place->kind) {
+    case PLACE_ROOT:
+    case PLACE_INSTALL_FOLDER:
+    case PLACE_ALBUM_FOLDER:
+        fill_virtual_folder(info);
+        return true;
+    case PLACE_ALBUM_GAME:
+        fill_virtual_folder(info);
+        info->st_mtime = place->album_date;
+        return true;
+    case PLACE_ALBUM_FILE:
+        fill_album_file(info, &place->album_file);
+        return true;
+    case PLACE_SD:
+        if (stat(place->real_path, info) == 0) return true;
+        if (!place->is_sd_root) return false;
+
+        // The root of the microSD may refuse stat with its trailing slash, yet it always exists
+        fill_virtual_folder(info);
+        return true;
+    default:
+        return false;
+    }
+}
+
+/**
  * @brief Reads the information of a path seen by the client.
- * @param server Server holding the root.
+ * @param server Server.
  * @param path Resolved path.
  * @param info Information to fill.
  * @return false when the path does not exist.
  */
 static bool read_info(FtpServer *server, const char *path, struct stat *info) {
-    if (is_install_folder(server, path)) {
-        fill_virtual_folder(info);
-        return true;
-    }
-
-    char real_path[REAL_PATH_LENGTH];
-    build_real_path(server, path, real_path);
-    if (stat(real_path, info) == 0) return true;
-
-    // The root may refuse stat with its trailing slash, yet it always exists
-    if (strcmp(path, "/") != 0) return false;
-
-    memset(info, 0, sizeof(*info));
-    info->st_mode = S_IFDIR;
-    return true;
+    Place place;
+    locate(server, path, &place);
+    return read_place_info(&place, info);
 }
 
 /**
@@ -851,6 +1013,82 @@ static void write_directory_entries(ListingWriter *writer, ListingKind kind, con
 }
 
 /**
+ * @brief Writes the folders of the root.
+ * @param writer Writer.
+ * @param kind Kind of listing.
+ */
+static void write_root_entries(ListingWriter *writer, ListingKind kind) {
+    struct stat info;
+    fill_virtual_folder(&info);
+    write_listing_entry(writer, kind, FTP_SD_FOLDER, &info);
+    if (writer->server->config.is_install_shown) write_listing_entry(writer, kind, FTP_INSTALL_FOLDER, &info);
+    if (writer->server->is_album_open) write_listing_entry(writer, kind, FTP_ALBUM_FOLDER, &info);
+}
+
+/**
+ * @brief Writes the games of the album, or the files of one game.
+ * @param writer Writer.
+ * @param kind Kind of listing.
+ * @param place The album folder, or the folder of a game.
+ */
+static void write_album_entries(ListingWriter *writer, ListingKind kind, const Place *place) {
+    FtpServer *server = writer->server;
+    SDL_LockMutex(server->album_mutex);
+    struct stat info;
+    if (place->kind == PLACE_ALBUM_FOLDER) {
+        // Opening the album lists it again: screenshots may have been taken since
+        album_index_build(&server->album);
+        server->is_album_listed = true;
+        for (int index = 0; index < server->album.game_count && !writer->is_failed; index++) {
+            fill_virtual_folder(&info);
+            info.st_mtime = server->album.games[index].newest;
+            write_listing_entry(writer, kind, server->album.games[index].name, &info);
+        }
+    } else {
+        for (int index = 0; index < server->album.file_count && !writer->is_failed; index++) {
+            const PlatformAlbumFile *file = &server->album.files[index];
+            if (file->application_id != place->album_application_id) continue;
+
+            char name[ALBUM_NAME_LENGTH];
+            album_format_file_name(file, name, sizeof(name));
+            fill_album_file(&info, file);
+            write_listing_entry(writer, kind, name, &info);
+        }
+    }
+
+    SDL_UnlockMutex(server->album_mutex);
+}
+
+/**
+ * @brief Writes the entries of a located folder, or the file itself.
+ * @param writer Writer.
+ * @param kind Kind of listing.
+ * @param path Resolved path.
+ * @param place Located path.
+ * @param info Its information.
+ */
+static void write_place_entries(ListingWriter *writer, ListingKind kind, const char *path, const Place *place, const struct stat *info) {
+    if (!S_ISDIR(info->st_mode)) {
+        write_listing_entry(writer, kind, ftp_path_get_name(path), info);
+        return;
+    }
+
+    if (place->kind == PLACE_ROOT) {
+        write_root_entries(writer, kind);
+    } else if (place->kind == PLACE_ALBUM_FOLDER || place->kind == PLACE_ALBUM_GAME) {
+        write_album_entries(writer, kind, place);
+    } else if (place->kind == PLACE_SD) {
+        DIR *directory = opendir(place->real_path);
+        if (directory == NULL) return;
+
+        write_directory_entries(writer, kind, place->real_path, directory);
+        closedir(directory);
+    }
+
+    // The install folder holds nothing: its files are installed, not kept
+}
+
+/**
  * @brief Sends the content of a folder, or a single file, on the data connection.
  * @param session Session.
  * @param argument Path sent by the client.
@@ -861,8 +1099,10 @@ static void send_listing(FtpSession *session, const char *argument, ListingKind 
     char path[FTP_PATH_LENGTH];
     if (!resolve_argument(session, kind == LISTING_FACTS ? argument : skip_list_options(argument), path)) return;
 
+    Place place;
+    locate(server, path, &place);
     struct stat info;
-    if (!read_info(server, path, &info)) {
+    if (!read_place_info(&place, &info)) {
         reply(session, "550 No such file or folder");
         return;
     }
@@ -882,24 +1122,7 @@ static void send_listing(FtpSession *session, const char *argument, ListingKind 
 
     writer->server = server;
     writer->connection = connection;
-    char real_path[REAL_PATH_LENGTH];
-    build_real_path(server, path, real_path);
-    // The install folder shows at the root, and holds nothing
-    bool is_virtual = is_install_folder(server, path);
-    if (strcmp(path, "/") == 0 && server->config.install_folder[0] != '\0') {
-        struct stat folder_info;
-        fill_virtual_folder(&folder_info);
-        write_listing_entry(writer, kind, server->config.install_folder, &folder_info);
-    }
-
-    DIR *directory = S_ISDIR(info.st_mode) && !is_virtual ? opendir(real_path) : NULL;
-    if (directory != NULL) {
-        write_directory_entries(writer, kind, real_path, directory);
-        closedir(directory);
-    } else if (!S_ISDIR(info.st_mode)) {
-        write_listing_entry(writer, kind, ftp_path_get_name(path), &info);
-    }
-
+    write_place_entries(writer, kind, path, &place, &info);
     flush_listing(writer);
     bool is_sent = !writer->is_failed;
     free(writer);
@@ -1064,6 +1287,63 @@ static bool send_file(FtpServer *server, PlatformSocket connection, FileReader *
 }
 
 /**
+ * @brief Sends a screenshot or video of the album, read through the album service.
+ * @param server Server.
+ * @param connection Data connection.
+ * @param file Album file.
+ * @param offset Where the client resumes, 0 for the whole file.
+ * @param id Number of the transfer.
+ * @param bytes Receives the number of bytes sent.
+ * @return true when the whole file went through.
+ */
+static bool send_album_file(FtpServer *server, PlatformSocket connection, const PlatformAlbumFile *file, uint64_t offset, uint32_t id, uint64_t *bytes) {
+    uint8_t *buffer = malloc(TRANSFER_BUFFER_SIZE);
+    if (buffer == NULL) return false;
+
+    bool is_done = true;
+    while (is_done && offset < file->size) {
+        size_t size = file->size - offset < TRANSFER_BUFFER_SIZE ? (size_t)(file->size - offset) : TRANSFER_BUFFER_SIZE;
+        // The album service reads one file at a time, for every session
+        SDL_LockMutex(server->album_mutex);
+        is_done = platform_album_read(file, offset, buffer, size);
+        SDL_UnlockMutex(server->album_mutex);
+        is_done = is_done && send_all(server, connection, buffer, size);
+        if (!is_done) break;
+
+        add_progress(server, id, FTP_DIRECTION_SENT, size);
+        *bytes += size;
+        offset += size;
+    }
+
+    free(buffer);
+    return is_done;
+}
+
+/**
+ * @brief RETR of a screenshot or video of the album.
+ * @param session Session.
+ * @param path Path of the file.
+ * @param file Album file.
+ * @param offset Where the client resumes, 0 for the whole file.
+ */
+static void retrieve_album_file(FtpSession *session, const char *path, const PlatformAlbumFile *file, uint64_t offset) {
+    FtpServer *server = session->server;
+    PlatformSocket connection = start_data_transfer(session);
+    if (connection == PLATFORM_SOCKET_INVALID) return;
+
+    uint32_t id = begin_activity(server, path, FTP_DIRECTION_SENT, file->size);
+    set_activity_start(server, id, offset);
+    Uint64 start = SDL_GetPerformanceCounter();
+    uint64_t bytes = 0;
+    bool is_done = send_album_file(server, connection, file, offset, id, &bytes);
+    platform_socket_close(connection);
+    end_activity(server, id, is_done);
+
+    log_transfer(path, "sent", is_done, bytes, get_seconds_since(start), -1.0);
+    reply(session, is_done ? "226 File sent" : "426 Transfer cut");
+}
+
+/**
  * @brief RETR: sends a file to the client.
  * @param session Session.
  * @param argument Path of the file.
@@ -1076,10 +1356,16 @@ static void handle_retr(FtpSession *session, const char *argument) {
     char path[FTP_PATH_LENGTH];
     if (!resolve_argument(session, argument, path)) return;
 
-    char real_path[REAL_PATH_LENGTH];
-    build_real_path(server, path, real_path);
+    Place place;
+    locate(server, path, &place);
+    if (place.kind == PLACE_ALBUM_FILE) {
+        retrieve_album_file(session, path, &place.album_file, offset);
+        return;
+    }
+
     struct stat info;
-    FILE *file = stat(real_path, &info) == 0 && !S_ISDIR(info.st_mode) ? fopen(real_path, "rb") : NULL;
+    bool is_file = place.kind == PLACE_SD && stat(place.real_path, &info) == 0 && !S_ISDIR(info.st_mode);
+    FILE *file = is_file ? fopen(place.real_path, "rb") : NULL;
     if (file == NULL) {
         reply(session, "550 Cannot open the file");
         return;
@@ -1362,18 +1648,6 @@ static void receive_install(FtpSession *session, const char *path, bool is_resum
 }
 
 /**
- * @brief Tells whether a path is a file inside the install folder.
- * @param server Server.
- * @param path Resolved path.
- * @return true for a file sent to be installed.
- */
-static bool is_in_install_folder(const FtpServer *server, const char *path) {
-    char parent[FTP_PATH_LENGTH];
-    ftp_path_get_parent(path, parent, sizeof(parent));
-    return is_install_folder(server, parent);
-}
-
-/**
  * @brief STOR and APPE: writes a file sent by the client.
  * @param session Session.
  * @param argument Path of the file.
@@ -1387,13 +1661,20 @@ static void receive_file(FtpSession *session, const char *argument, bool is_appe
     char path[FTP_PATH_LENGTH];
     if (!resolve_argument(session, argument, path)) return;
 
-    if (is_in_install_folder(server, path)) {
+    Place place;
+    locate(server, path, &place);
+    if (place.kind == PLACE_INSTALL_FILE) {
         receive_install(session, path, is_append || offset > 0);
         return;
     }
 
-    char real_path[REAL_PATH_LENGTH];
-    build_real_path(server, path, real_path);
+    // Only the microSD takes files: the root and the album are read only
+    if (!is_changeable(&place)) {
+        reply(session, "550 Files can only be written in /" FTP_SD_FOLDER);
+        return;
+    }
+
+    const char *real_path = place.real_path;
     wait_for_previous_receive(server, path);
 
     uint64_t position = 0;
@@ -1456,9 +1737,9 @@ static void handle_dele(FtpSession *session, const char *argument) {
     char path[FTP_PATH_LENGTH];
     if (!resolve_argument(session, argument, path)) return;
 
-    char real_path[REAL_PATH_LENGTH];
-    build_real_path(session->server, path, real_path);
-    if (remove(real_path) != 0) {
+    Place place;
+    locate(session->server, path, &place);
+    if (!is_changeable(&place) || remove(place.real_path) != 0) {
         reply(session, "550 Cannot delete the file");
         return;
     }
@@ -1476,9 +1757,9 @@ static void handle_mkd(FtpSession *session, const char *argument) {
     char path[FTP_PATH_LENGTH];
     if (!resolve_argument(session, argument, path)) return;
 
-    char real_path[REAL_PATH_LENGTH];
-    build_real_path(session->server, path, real_path);
-    if (!make_directory(real_path)) {
+    Place place;
+    locate(session->server, path, &place);
+    if (!is_changeable(&place) || !make_directory(place.real_path)) {
         reply(session, "550 Cannot create the folder");
         return;
     }
@@ -1497,9 +1778,9 @@ static void handle_rmd(FtpSession *session, const char *argument) {
     char path[FTP_PATH_LENGTH];
     if (!resolve_argument(session, argument, path)) return;
 
-    char real_path[REAL_PATH_LENGTH];
-    build_real_path(session->server, path, real_path);
-    if (strcmp(path, "/") == 0 || rmdir(real_path) != 0) {
+    Place place;
+    locate(session->server, path, &place);
+    if (!is_changeable(&place) || rmdir(place.real_path) != 0) {
         reply(session, "550 Cannot delete the folder");
         return;
     }
@@ -1517,9 +1798,11 @@ static void handle_rnfr(FtpSession *session, const char *argument) {
     char path[FTP_PATH_LENGTH];
     if (!resolve_argument(session, argument, path)) return;
 
+    Place place;
+    locate(session->server, path, &place);
     struct stat info;
-    if (!read_info(session->server, path, &info) || strcmp(path, "/") == 0) {
-        reply(session, "550 No such file or folder");
+    if (!is_changeable(&place) || !read_place_info(&place, &info)) {
+        reply(session, "550 Only the files of /" FTP_SD_FOLDER " can be renamed");
         return;
     }
 
@@ -1538,16 +1821,27 @@ static void handle_rnto(FtpSession *session, const char *argument) {
         return;
     }
 
-    char from_real_path[REAL_PATH_LENGTH];
-    build_real_path(session->server, session->rename_from, from_real_path);
+    // On the heap: the threads of the sessions have small stacks
+    Place *places = malloc(2 * sizeof(Place));
+    if (places == NULL) {
+        session->rename_from[0] = '\0';
+        reply(session, "451 Out of memory");
+        return;
+    }
+
+    locate(session->server, session->rename_from, &places[0]);
     session->rename_from[0] = '\0';
 
     char path[FTP_PATH_LENGTH];
-    if (!resolve_argument(session, argument, path)) return;
+    if (!resolve_argument(session, argument, path)) {
+        free(places);
+        return;
+    }
 
-    char to_real_path[REAL_PATH_LENGTH];
-    build_real_path(session->server, path, to_real_path);
-    if (rename(from_real_path, to_real_path) != 0) {
+    locate(session->server, path, &places[1]);
+    bool is_renamed = is_changeable(&places[0]) && is_changeable(&places[1]) && rename(places[0].real_path, places[1].real_path) == 0;
+    free(places);
+    if (!is_renamed) {
         reply(session, "550 Cannot rename");
         return;
     }
@@ -1824,9 +2118,15 @@ FtpServer *ftp_server_start(const FtpConfig *config) {
     }
 
     server->mutex = SDL_CreateMutex();
-    server->thread = server->mutex != NULL ? SDL_CreateThread(run_listener, "ftp_listener", server) : NULL;
+    server->album_mutex = SDL_CreateMutex();
+    bool has_mutexes = server->mutex != NULL && server->album_mutex != NULL;
+    // Without the album service the root simply shows no album
+    server->is_album_open = has_mutexes && config->is_album_shown && platform_album_open();
+    server->thread = has_mutexes ? SDL_CreateThread(run_listener, "ftp_listener", server) : NULL;
     if (server->thread == NULL) {
         LOG_ERROR("FTP: cannot start the listener: %s", SDL_GetError());
+        if (server->is_album_open) platform_album_close();
+        if (server->album_mutex != NULL) SDL_DestroyMutex(server->album_mutex);
         if (server->mutex != NULL) SDL_DestroyMutex(server->mutex);
         platform_socket_close(server->listener);
         free(server);
@@ -1843,6 +2143,9 @@ void ftp_server_stop(FtpServer *server) {
     SDL_AtomicSet(&server->is_stopping, 1);
     SDL_WaitThread(server->thread, NULL);
     platform_socket_close(server->listener);
+    album_index_free(&server->album);
+    if (server->is_album_open) platform_album_close();
+    SDL_DestroyMutex(server->album_mutex);
     SDL_DestroyMutex(server->mutex);
     free(server);
     LOG_INFO("FTP: server stopped");

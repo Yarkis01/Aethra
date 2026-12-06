@@ -22,8 +22,10 @@
 /** Longest version shown of an update, terminator included. */
 #define FTP_VERSION_LENGTH 17
 
-/** Longest name of the install folder, terminator included. */
-#define FTP_INSTALL_FOLDER_LENGTH 64
+/** Folders of the root. Their names are part of the paths clients keep, so they stay the same in every language. */
+#define FTP_SD_FOLDER "microSD"
+#define FTP_INSTALL_FOLDER "Install (NSP, XCI)"
+#define FTP_ALBUM_FOLDER "Album"
 
 /** Standard port of FTP, the one clients use when the address gives none. */
 #define FTP_STANDARD_PORT 21
@@ -38,14 +40,16 @@ typedef struct {
     char password[FTP_CREDENTIAL_LENGTH];
     /** Refuses every command that would change the microSD. */
     bool is_read_only;
-    /** Folder shown to the clients as "/". */
+    /** Real folder of the microSD, shown to the clients as "/microSD". */
     char root[FTP_PATH_LENGTH];
     /** Size at which a file received becomes a concatenation file, as the microSD in FAT32 stops at 4 GB; 0 for none. */
     uint64_t file_part_size;
-    /** Folder shown at the root whose NSP and XCI files are installed as they come, instead of written; empty for none. */
-    char install_folder[FTP_INSTALL_FOLDER_LENGTH];
+    /** Shows the install folder at the root: its NSP and XCI files are installed as they come, instead of written. */
+    bool is_install_shown;
     /** Where those files are installed. */
     InstallStorage install_storage;
+    /** Shows the album at the root, read only: a folder per game with its screenshots and videos. */
+    bool is_album_shown;
 } FtpConfig;
 
 /**

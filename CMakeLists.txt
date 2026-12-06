@@ -44,6 +44,7 @@ set(COMMON_SOURCES
     src/features/settings/settings_tab.c
     src/features/system/hekate_boot_entries.c
     src/features/system/system_tab.c
+    src/features/transfers/album_index.c
     src/features/transfers/file_reader.c
     src/features/transfers/file_writer.c
     src/features/transfers/ftp_page.c

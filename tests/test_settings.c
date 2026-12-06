@@ -79,7 +79,6 @@ static void test_save_and_load(void) {
     saved.is_ftp_read_only = true;
     saved.is_mtp_install_enabled = false;
     saved.mtp_install_target = SETTINGS_INSTALL_CONSOLE;
-    saved.is_mtp_album_shown = true;
     settings_toggle_favorite(&saved, "sdmc:/switch/first.nro");
     settings_toggle_favorite(&saved, "sdmc:/switch/second folder/second.nro");
     CHECK(settings_save(&saved));

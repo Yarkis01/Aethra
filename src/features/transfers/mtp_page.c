@@ -396,7 +396,7 @@ static void handle_stop_result(MtpPage *page, DialogResult result) {
 bool mtp_page_open(MtpPage *page, TabContext *context) {
     *page = (MtpPage){ 0 };
     const Settings *settings = context->settings;
-    MtpConfig config = { .is_install_enabled = settings->is_mtp_install_enabled, .is_album_shown = settings->is_mtp_album_shown };
+    MtpConfig config = { .is_install_enabled = settings->is_mtp_install_enabled, .is_album_shown = true };
     config.install_storage = settings->mtp_install_target == SETTINGS_INSTALL_CONSOLE ? INSTALL_STORAGE_NAND : INSTALL_STORAGE_SD_CARD;
     snprintf(config.sd_root, sizeof(config.sd_root), "%s", platform_get_sd_root());
 
@@ -408,7 +408,6 @@ bool mtp_page_open(MtpPage *page, TabContext *context) {
     platform_set_background_running(true);
     page->is_open = true;
     page->is_install_enabled = config.is_install_enabled;
-    page->is_album_shown = config.is_album_shown;
     mtp_server_get_status(page->server, &page->status);
     mtp_page_refresh_texts(page, context);
     return true;
@@ -465,7 +464,7 @@ void mtp_page_refresh_texts(MtpPage *page, TabContext *context) {
     // The drives the PC sees, as the card of the tab lists them
     int length = snprintf(text, sizeof(text), "%s", i18n_get(STR_MTP_TARGET_SD));
     if (page->is_install_enabled) length += snprintf(text + length, sizeof(text) - (size_t)length, ", %s", i18n_get(STR_MTP_INSTALL_DRIVE_SHORT));
-    if (page->is_album_shown) snprintf(text + length, sizeof(text) - (size_t)length, ", %s", i18n_get(STR_MTP_ALBUM_DRIVE));
+    snprintf(text + length, sizeof(text) - (size_t)length, ", %s", i18n_get(STR_MTP_ALBUM_DRIVE));
     set_fact(&page->facts[FACT_DRIVES], skin, i18n_get(STR_TRANSFERS_MTP_DRIVES), text);
 
     render_status_texts(page, skin);

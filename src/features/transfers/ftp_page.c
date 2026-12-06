@@ -330,9 +330,10 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     snprintf(config.password, sizeof(config.password), "%s", settings->ftp_password);
     snprintf(config.root, sizeof(config.root), "%s", platform_get_sd_root());
     config.file_part_size = platform_get_file_part_size();
-    // The NSP and XCI sent to this folder are installed on the microSD
-    snprintf(config.install_folder, sizeof(config.install_folder), "%s", i18n_get(STR_FTP_INSTALL_FOLDER));
+    // The NSP and XCI sent to the install folder are installed on the microSD
+    config.is_install_shown = true;
     config.install_storage = INSTALL_STORAGE_SD_CARD;
+    config.is_album_shown = true;
 
     if (!platform_network_init()) return false;
 
@@ -354,7 +355,6 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     else snprintf(page->address, sizeof(page->address), "ftp://%s:%d", network->ip_address, settings->ftp_port);
     snprintf(page->network_name, sizeof(page->network_name), "%s", network->network_name);
     snprintf(page->user, sizeof(page->user), "%s", settings->ftp_user);
-    snprintf(page->install_folder, sizeof(page->install_folder), "%s", config.install_folder);
     page->is_read_only = settings->is_ftp_read_only;
     ftp_server_get_status(page->server, &page->status);
     ftp_page_refresh_texts(page, context);
@@ -406,7 +406,7 @@ void ftp_page_refresh_texts(FtpPage *page, TabContext *context) {
     text_texture_set(&page->activity_title, renderer, skin_get_font(skin, ACTIVITY_TITLE_FONT_SIZE, true), i18n_get(STR_FTP_ACTIVITY), 0);
     text_texture_set(&page->empty, renderer, skin_get_font(skin, EMPTY_FONT_SIZE, false), i18n_get(STR_FTP_ACTIVITY_EMPTY), 0);
     char install_text[TEXT_LENGTH];
-    snprintf(install_text, sizeof(install_text), i18n_get(STR_FTP_EMPTY_INSTALL_FORMAT), page->install_folder);
+    snprintf(install_text, sizeof(install_text), i18n_get(STR_FTP_EMPTY_INSTALL_FORMAT), FTP_INSTALL_FOLDER);
     text_texture_set(&page->empty_install, renderer, skin_get_font(skin, EMPTY_FONT_SIZE, false), install_text, 0);
     int info_width = LAYOUT_CONTENT_WIDTH - INFO_ICON_SIZE - INFO_ICON_GAP;
     text_texture_set(&page->info, renderer, skin_get_font(skin, INFO_FONT_SIZE, false), i18n_get(STR_FTP_AWAKE_INFO), info_width);

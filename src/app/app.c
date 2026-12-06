@@ -24,6 +24,8 @@
 
 /** Longest frame taken into account, so that animations do not jump after a pause. */
 #define MAX_DELTA_TIME 0.1f
+/** Pause between two frames past which Aethra was suspended by the system (HOME menu, sleep), in seconds. */
+#define SUSPEND_GAP 1.0f
 
 /** Gap between the header and the tab bar. */
 #define TAB_BAR_MARGIN_TOP 16
@@ -647,8 +649,15 @@ int app_run(void) {
 
     while (app->is_running && platform_is_running()) {
         Uint64 counter = SDL_GetPerformanceCounter();
-        float delta_time = math_clamp((float)(counter - previous_counter) / (float)frequency, 0.0f, MAX_DELTA_TIME);
+        float elapsed = (float)(counter - previous_counter) / (float)frequency;
+        float delta_time = math_clamp(elapsed, 0.0f, MAX_DELTA_TIME);
         previous_counter = counter;
+
+        // The system restores the screen state of Aethra when it comes back: the user left it, so it shows again
+        if (elapsed >= SUSPEND_GAP && app->is_screen_off) {
+            LOG_INFO("Screen on: back after %.1f s away", elapsed);
+            app_turn_screen_on(app);
+        }
 
         app_handle_input(app, delta_time);
         app_update(app, delta_time);

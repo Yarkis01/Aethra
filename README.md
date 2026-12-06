@@ -8,6 +8,8 @@
 
 <p align="center">A homebrew menu for the Nintendo Switch, made to keep the common tasks within two presses.</p>
 
+<p align="center"><sub>⚠️ Use at your own risk: see the <a href="#disclaimer">disclaimer</a>.</sub></p>
+
 <p align="center">
   <img src="docs/screenshots/homebrew.jpg" alt="The Homebrew tab: favorites and all the homebrews of the microSD" width="800">
 </p>
@@ -65,13 +67,34 @@ Aethra brings together what a modded console is used for every day: launching ho
 - [Hekate](https://github.com/CTCaer/hekate) for the reboot entries and the USB drive mode.
 - Up-to-date sigpatches to install forwarders and games.
 
+### Tested on
+
+| Console | Firmware | Atmosphère | Hekate | Environment |
+|---|---|---|---|---|
+| Switch OLED (Mariko, modchip) | 23.5.0 | 1.12.2 | 6.5.5 | emuMMC |
+
+Other models and versions should work, but have not been tested yet. Reports are welcome in the issues.
+
 ## Disclaimer
 
-Aethra is provided as is, without any warranty. Modding a console, installing forwarders or games, and going online with Nintendo afterwards all carry risks: a ban from Nintendo's online services, lost or damaged data, a corrupted microSD, or a console that no longer starts. You use Aethra at your own risk, and neither its author nor its contributors can be held responsible for any ban, data loss, brick or other damage. Keep a backup of your NAND and of your microSD.
+> [!CAUTION]
+> **Your console, your risk.** Aethra is provided as is, without any warranty. Neither its author nor its contributors are responsible for what happens to your console.
 
-Aethra does not support piracy: only install games you own and dumped yourself.
+Modding a Switch is never risk free. Things that can go wrong:
 
-Aethra is not affiliated with or endorsed by Nintendo. Nintendo Switch is a trademark of Nintendo.
+| | |
+|:---:|---|
+| 🚫 | **A ban** from Nintendo's online services, for going online with forwarders or installed games. |
+| 💾 | **Lost or damaged data**, saves included, or a corrupted microSD. |
+| 🧱 | **A brick**: a console that no longer starts. |
+
+> [!TIP]
+> Keep a backup of your NAND and of your microSD, and stay offline with Nintendo when you run homebrews: an emuMMC with DNS MITM makes that easy.
+
+> [!IMPORTANT]
+> **Aethra does not support piracy.** Only install games you own and dumped yourself.
+
+<sub>Aethra is not affiliated with or endorsed by Nintendo. Nintendo Switch is a trademark of Nintendo.</sub>
 
 ## Installation
 

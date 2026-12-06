@@ -200,7 +200,7 @@ Language platform_get_system_language(void);
 void platform_get_status(PlatformStatus *status);
 
 /**
- * @brief Turns the backlight of the screen on or off. Does nothing on desktop.
+ * @brief Turns the backlight of the screen on or off, for Aethra only: other screens keep theirs. Does nothing on desktop.
  * @param is_on true to turn the backlight on.
  */
 void platform_set_backlight(bool is_on);

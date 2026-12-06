@@ -47,19 +47,10 @@ Aethra brings together what a modded console is used for every day: launching ho
 - **microSD as a USB drive**: restarts into Hekate and opens the card to the PC (UMS).
 - Each page shows the transfers as they go, with their speed, and what an installed package held (game, update and its version, DLC).
 
-> [!TIP]
-> Run Aethra as an application, and transfers keep running while you are on the HOME menu. The console does not go to sleep during a transfer, and the minus button turns the screen off without stopping it.
-
-> [!CAUTION]
-> In USB drive mode, always eject the microSD on the PC before unplugging the cable, or files may be damaged.
-
 ### System
 
 - Console, firmware, Atmosphère and Hekate versions, storage, battery, network and performance.
 - Restart into a Hekate boot entry, or into the Hekate menu.
-
-> [!NOTE]
-> On a Mariko console, the modchip starts Hekate on every reboot: Aethra cannot restart straight into Atmosphère, and only the first 15 boot entries can be chosen.
 
 ### Settings
 
@@ -84,8 +75,7 @@ Aethra brings together what a modded console is used for every day: launching ho
 |---|---|---|---|---|
 | Switch OLED (Mariko, modchip) | 23.5.0 | 1.12.2 | 6.5.5 | emuMMC |
 
-> [!NOTE]
-> Other models and versions should work, but have not been tested yet. Reports are welcome in the [issues](https://github.com/Yarkis01/Aethra/issues).
+Other models and versions should work, but have not been tested yet. Reports are welcome in the [issues](https://github.com/Yarkis01/Aethra/issues).
 
 ## Disclaimer
 
@@ -98,8 +88,7 @@ Modding a Switch is never risk free. Things that can go wrong:
 - **Lost or damaged data**, saves included, or a corrupted microSD.
 - **A brick**: a console that no longer starts.
 
-> [!TIP]
-> Keep a backup of your NAND and of your microSD, and stay offline with Nintendo when you run homebrews: an emuMMC with DNS MITM makes that easy.
+Keep a backup of your NAND and of your microSD, and stay offline with Nintendo when you run homebrews.
 
 > [!IMPORTANT]
 > **Aethra does not support piracy.** Only install games you own and dumped yourself.
@@ -141,9 +130,6 @@ cmake -S . -B build-pc
 cmake --build build-pc
 ctest --test-dir build-pc
 ```
-
-> [!NOTE]
-> The simulator draws with SDL2 as the console does, but its input, network and system information are stand-ins: check every change on the console before relying on it.
 
 ## Credits
 

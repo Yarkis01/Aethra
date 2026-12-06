@@ -22,6 +22,8 @@
 #include "features/install/package_reader.h"
 #include "features/transfers/file_reader.h"
 #include "features/transfers/file_writer.h"
+#include "platform/album.h"
+#include "platform/install.h"
 #include "platform/platform.h"
 #include "platform/usb.h"
 #include "shared/byte_buffer.h"
@@ -86,6 +88,7 @@
 // Formats of the objects
 #define FORMAT_UNDEFINED 0x3000
 #define FORMAT_ASSOCIATION 0x3001
+#define FORMAT_EXIF_JPEG 0x3801
 #define ASSOCIATION_GENERIC_FOLDER 0x0001
 
 // Properties of the objects
@@ -151,11 +154,9 @@
 #define MAX_DEPTH 128
 /** Longest string of MTP, in UTF-16 units, terminator included. */
 #define MAX_STRING_UNITS 255
-/** Longest wait for the PC to take a block, in milliseconds. */
-#define WRITE_TIMEOUT_MS 10000
-/** Longest wait for the PC to send the next block of a data phase, in milliseconds. */
-#define DATA_TIMEOUT_MS 30000
-/** Steps of that wait, between which a stop request is seen. */
+/** Wait for the PC to take a block: as long as it is there, as it may pause, such as a video player with enough ahead. */
+#define WRITE_TIMEOUT_MS PLATFORM_USB_NO_TIMEOUT
+/** Steps of the wait for the next block of a data phase, between which a stop request is seen. */
 #define READ_STEP_MS 200
 /** Largest dataset the PC may send, far above what an object description takes. */
 #define MAX_DATASET_SIZE (64 * 1024)
@@ -214,7 +215,7 @@ static const uint16_t SUPPORTED_OPERATIONS[] = {
     OPERATION_GET_OBJECT_REFERENCES,
 };
 
-static const uint16_t SUPPORTED_FORMATS[] = { FORMAT_UNDEFINED, FORMAT_ASSOCIATION };
+static const uint16_t SUPPORTED_FORMATS[] = { FORMAT_UNDEFINED, FORMAT_ASSOCIATION, FORMAT_EXIF_JPEG };
 
 /**
  * @brief Property of the objects and the type of its value.
@@ -258,6 +259,8 @@ typedef struct {
     /** Next object of the same bucket, 0 for none. */
     uint32_t next;
     char *name;
+    /** In the album storage: the game of a folder, or the file; -1 elsewhere. */
+    int album_index;
 } MtpObject;
 
 /**
@@ -269,10 +272,21 @@ typedef struct {
     uint32_t parent;
     const char *name;
     bool is_folder;
+    uint16_t format;
     uint64_t size;
     time_t modified;
     char path[MTP_PATH_LENGTH];
 } ObjectDetails;
+
+/**
+ * @brief Game of the album, shown as a folder named after it.
+ */
+typedef struct {
+    uint64_t application_id;
+    char name[MTP_NAME_LENGTH];
+    /** Newest screenshot or video, the date of the folder. */
+    time_t newest;
+} AlbumGame;
 
 /**
  * @brief File sent to the install storage. Nothing is written on the microSD: it only lives in the session, so that
@@ -301,11 +315,21 @@ struct MtpSession {
     InstallEntry install_entries[MAX_INSTALL_ENTRIES];
     int install_entry_count;
 
+    /** Screenshots and videos, listed when the PC first opens the album, and again with each session. */
+    bool is_album_listed;
+    PlatformAlbumFile *album_files;
+    int album_file_count;
+    AlbumGame *album_games;
+    int album_game_count;
+
     /** Object announced by SendObjectInfo or SendObjectPropList, written by the next SendObject. */
     bool has_pending_object;
     uint32_t pending_handle;
     /** Its size, SIZE_UNKNOWN when the PC did not give it. */
     uint64_t pending_size;
+
+    /** The PC cancelled the transaction, and the device was told ready before the end of its cleaning. */
+    bool is_cancel_answered;
 
     /** Set to stop waiting for the PC, when the server stops. */
     SDL_atomic_t is_cancelled;
@@ -379,7 +403,7 @@ static uint32_t add_object(MtpSession *session, uint32_t storage_id, uint32_t pa
     if (copy == NULL) return 0;
 
     uint32_t handle = ++session->object_count;
-    session->objects[handle - 1] = (MtpObject){ storage_id, parent, session->buckets[bucket], copy };
+    session->objects[handle - 1] = (MtpObject){ storage_id, parent, session->buckets[bucket], copy, -1 };
     session->buckets[bucket] = handle;
     return handle;
 }
@@ -392,6 +416,8 @@ static void clear_objects(MtpSession *session) {
     for (uint32_t index = 0; index < session->object_count; index++) free(session->objects[index].name);
     session->object_count = 0;
     session->install_entry_count = 0;
+    // The album is listed again: screenshots may have been taken since
+    session->is_album_listed = false;
     memset(session->buckets, 0, BUCKET_COUNT * sizeof(uint32_t));
 }
 
@@ -418,6 +444,169 @@ static const MtpStorage *find_storage(const MtpSession *session, uint32_t storag
 static bool is_install_storage(const MtpSession *session, uint32_t storage_id) {
     const MtpStorage *storage = find_storage(session, storage_id);
     return storage != NULL && storage->is_install;
+}
+
+/**
+ * @brief Tells whether a storage shows the album.
+ * @param session Session.
+ * @param storage_id Storage.
+ * @return true for the album storage.
+ */
+static bool is_album_storage(const MtpSession *session, uint32_t storage_id) {
+    const MtpStorage *storage = find_storage(session, storage_id);
+    return storage != NULL && storage->is_album;
+}
+
+/**
+ * @brief Converts a date of the console clock to seconds since 1970, counted as UTC like the files of the microSD.
+ * @param file Album file.
+ * @return The date.
+ */
+static time_t get_album_date(const PlatformAlbumFile *file) {
+    // A civil date to days since 1970, counted in eras of 400 years starting in March
+    int64_t year = (int64_t)file->year - (file->month <= 2 ? 1 : 0);
+    int64_t era = (year >= 0 ? year : year - 399) / 400;
+    int64_t year_of_era = year - era * 400;
+    int64_t month = file->month;
+    int64_t day_of_year = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + file->day - 1;
+    int64_t day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    int64_t days = era * 146097 + day_of_era - 719468;
+    return (time_t)(days * SECONDS_PER_DAY + file->hour * 3600 + file->minute * 60 + file->second);
+}
+
+/**
+ * @brief Writes a name the PC can use for a file: the characters Windows refuses become dashes.
+ * @param name Name, changed in place.
+ */
+static void clean_file_name(char *name) {
+    for (char *character = name; *character != '\0'; character++) {
+        if (strchr("\\/:*?\"<>|", *character) != NULL) *character = '-';
+    }
+}
+
+/**
+ * @brief Finds the game of an album file, adding it the first time with its name.
+ * @param session Session.
+ * @param file File.
+ * @return Index of the game, -1 when the memory is short.
+ */
+static int find_album_game(MtpSession *session, const PlatformAlbumFile *file) {
+    for (int index = 0; index < session->album_game_count; index++) {
+        if (session->album_games[index].application_id == file->application_id) return index;
+    }
+
+    AlbumGame *games = realloc(session->album_games, (size_t)(session->album_game_count + 1) * sizeof(AlbumGame));
+    if (games == NULL) return -1;
+
+    session->album_games = games;
+    AlbumGame *game = &games[session->album_game_count];
+    *game = (AlbumGame){ .application_id = file->application_id };
+
+    // The name of the game when it is installed, its id otherwise; two games of the same name get their ids
+    char name[PLATFORM_TITLE_NAME_LENGTH] = "";
+    char version[PLATFORM_TITLE_VERSION_LENGTH];
+    if (!platform_install_read_name(file->application_id, name, version) || name[0] == '\0')
+        snprintf(name, sizeof(name), "%016llX", (unsigned long long)file->application_id);
+    snprintf(game->name, sizeof(game->name), "%.*s", MTP_NAME_LENGTH - 20, name);
+    clean_file_name(game->name);
+    for (int index = 0; index < session->album_game_count; index++) {
+        if (strcmp(games[index].name, game->name) != 0) continue;
+
+        size_t length = strlen(game->name);
+        snprintf(game->name + length, sizeof(game->name) - length, " %016llX", (unsigned long long)file->application_id);
+        break;
+    }
+
+    return session->album_game_count++;
+}
+
+/**
+ * @brief Lists the album once per session: its files, and the games they were taken in.
+ * @param session Session.
+ */
+static void list_album(MtpSession *session) {
+    if (session->is_album_listed) return;
+
+    free(session->album_files);
+    free(session->album_games);
+    session->album_games = NULL;
+    session->album_game_count = 0;
+    session->album_file_count = platform_album_list(&session->album_files);
+    session->is_album_listed = true;
+
+    for (int index = 0; index < session->album_file_count; index++) {
+        int game = find_album_game(session, &session->album_files[index]);
+        time_t date = get_album_date(&session->album_files[index]);
+        if (game >= 0 && date > session->album_games[game].newest) session->album_games[game].newest = date;
+    }
+
+    LOG_INFO("MTP: album of %d file(s) from %d game(s)", session->album_file_count, session->album_game_count);
+}
+
+/**
+ * @brief Writes the name of an album file from its date, such as "2026-12-06 18-42-07.jpg".
+ * @param file File.
+ * @param out Buffer.
+ * @param length Size of the buffer.
+ */
+static void format_album_name(const PlatformAlbumFile *file, char *out, size_t length) {
+    char number[8] = "";
+    if (file->index > 0) snprintf(number, sizeof(number), " (%u)", (unsigned int)file->index + 1);
+    snprintf(
+        out,
+        length,
+        "%04u-%02u-%02u %02u-%02u-%02u%s.%s",
+        (unsigned int)file->year % 10000u,
+        (unsigned int)file->month % 100u,
+        (unsigned int)file->day % 100u,
+        (unsigned int)file->hour % 100u,
+        (unsigned int)file->minute % 100u,
+        (unsigned int)file->second % 100u,
+        number,
+        file->is_video ? "mp4" : "jpg"
+    );
+}
+
+/**
+ * @brief Appends the handles of a folder of the album: the games at its root, their files inside.
+ * @param session Session.
+ * @param storage_id Album storage.
+ * @param parent Handle of the folder, 0 for the root.
+ * @param handles Receives the handles, 4 bytes each.
+ * @return false when the folder is no game of the album.
+ */
+static bool collect_album_children(MtpSession *session, uint32_t storage_id, uint32_t parent, ByteBuffer *handles) {
+    list_album(session);
+    if (parent == 0) {
+        for (int index = 0; index < session->album_game_count; index++) {
+            uint32_t handle = add_object(session, storage_id, 0, session->album_games[index].name);
+            if (handle == 0) continue;
+
+            session->objects[handle - 1].album_index = index;
+            byte_buffer_append_u32(handles, handle);
+        }
+
+        return true;
+    }
+
+    const MtpObject *folder = get_object(session, parent);
+    if (folder == NULL || folder->parent != 0 || folder->album_index < 0 || folder->album_index >= session->album_game_count) return false;
+
+    uint64_t application_id = session->album_games[folder->album_index].application_id;
+    for (int index = 0; index < session->album_file_count; index++) {
+        const PlatformAlbumFile *file = &session->album_files[index];
+        if (file->application_id != application_id) continue;
+
+        char name[MTP_NAME_LENGTH];
+        format_album_name(file, name, sizeof(name));
+        uint32_t handle = add_object(session, storage_id, parent, name);
+        if (handle == 0) continue;
+
+        session->objects[handle - 1].album_index = index;
+        byte_buffer_append_u32(handles, handle);
+    }
+
+    return true;
 }
 
 /**
@@ -503,6 +692,30 @@ static bool read_details(const MtpSession *session, uint32_t handle, ObjectDetai
     details->parent = object->parent;
     details->name = object->name;
 
+    details->format = FORMAT_UNDEFINED;
+
+    // The album is read from its list: folders for the games, then their files
+    if (is_album_storage(session, object->storage_id)) {
+        bool is_folder = object->parent == 0;
+        int count = is_folder ? session->album_game_count : session->album_file_count;
+        if (!session->is_album_listed || object->album_index < 0 || object->album_index >= count) return false;
+
+        details->is_folder = is_folder;
+        if (is_folder) {
+            details->format = FORMAT_ASSOCIATION;
+            details->size = 0;
+            details->modified = session->album_games[object->album_index].newest;
+            return true;
+        }
+
+        const PlatformAlbumFile *file = &session->album_files[object->album_index];
+        // A video announced as MP4 is streamed by Windows, which the album cannot do: as a plain file it is copied first
+        details->format = file->is_video ? FORMAT_UNDEFINED : FORMAT_EXIF_JPEG;
+        details->size = file->size;
+        details->modified = get_album_date(file);
+        return true;
+    }
+
     // A file of the install storage is only in its list
     if (is_install_storage(session, object->storage_id)) {
         int index = find_install_entry(session, handle);
@@ -518,6 +731,7 @@ static bool read_details(const MtpSession *session, uint32_t handle, ObjectDetai
     if (stat(details->path, &info) != 0) return false;
 
     details->is_folder = S_ISDIR(info.st_mode);
+    if (details->is_folder) details->format = FORMAT_ASSOCIATION;
     details->size = details->is_folder ? 0 : (uint64_t)info.st_size;
     details->modified = info.st_mtime;
     return true;
@@ -557,6 +771,8 @@ static bool get_folder_path(const MtpSession *session, uint32_t storage_id, uint
  * @return false when the folder cannot be opened.
  */
 static bool collect_children(MtpSession *session, uint32_t storage_id, uint32_t parent, ByteBuffer *handles) {
+    if (is_album_storage(session, storage_id)) return collect_album_children(session, storage_id, parent, handles);
+
     // The install storage has no folders: its root lists the files sent to it
     if (is_install_storage(session, storage_id)) {
         for (int index = 0; parent == 0 && index < session->install_entry_count; index++) byte_buffer_append_u32(handles, session->install_entries[index].handle);
@@ -715,7 +931,7 @@ static const PropertySpec *find_property(uint32_t code) {
  * @return The format.
  */
 static uint16_t get_format(const ObjectDetails *details) {
-    return details->is_folder ? FORMAT_ASSOCIATION : FORMAT_UNDEFINED;
+    return details->format;
 }
 
 /**
@@ -913,6 +1129,43 @@ static void end_activity(MtpSession *session, bool is_done, const Installer *ins
 }
 
 /**
+ * @brief Tells the PC at once that the device is ready again after it cancelled a data phase, before the cleaning,
+ * which may take seconds: Windows otherwise says the device is busy. The writer drops its blocks.
+ * @param session Session.
+ * @param writer Writer of the data phase, may be NULL.
+ * @return true when the PC cancelled.
+ */
+static bool answer_cancel(MtpSession *session, FileWriter *writer) {
+    if (!platform_usb_is_cancelled()) return false;
+
+    if (writer != NULL) file_writer_cancel(writer);
+    platform_usb_end_cancel();
+    session->is_cancel_answered = true;
+    return true;
+}
+
+/**
+ * @brief Removes the transfer in progress from the status, as if it never started: the PC dropped it on purpose.
+ * @param session Session.
+ * @return Bytes it copied.
+ */
+static uint64_t drop_activity(MtpSession *session) {
+    SDL_LockMutex(session->mutex);
+    MtpStatus *status = &session->status;
+    uint64_t done = status->activity_count > 0 ? status->activities[0].done : 0;
+    if (status->activity_count > 0) {
+        memmove(&status->activities[0], &status->activities[1], (size_t)(status->activity_count - 1) * sizeof(MtpActivity));
+        status->activity_count--;
+    }
+
+    status->is_transferring = false;
+    status->transfer_name[0] = '\0';
+    status->revision++;
+    SDL_UnlockMutex(session->mutex);
+    return done;
+}
+
+/**
  * @brief Writes the folder of a file the way homebrew paths are written, such as "sdmc:/switch/".
  * @param session Session.
  * @param details File.
@@ -1016,6 +1269,40 @@ static bool send_file(MtpSession *session, const char *path, uint64_t offset, ui
 }
 
 /**
+ * @brief Sends a part of an album file as the data of the command. A file that cannot be read is completed with
+ * zeros, so that the PC gets the length it was told.
+ * @param session Session.
+ * @param file Album file.
+ * @param offset Where the part starts.
+ * @param length Length of the part.
+ * @param is_complete Receives false when the file could not be read.
+ * @return false when the USB port failed.
+ */
+static bool send_album_file(MtpSession *session, const PlatformAlbumFile *file, uint64_t offset, uint64_t length, bool *is_complete) {
+    *is_complete = true;
+    uint64_t total = CONTAINER_HEADER_SIZE + length;
+    write_header(session, total > CONTAINER_LENGTH_UNKNOWN ? CONTAINER_LENGTH_UNKNOWN : (uint32_t)total, CONTAINER_DATA, session->command.code);
+
+    size_t used = CONTAINER_HEADER_SIZE;
+    uint64_t done = 0;
+    bool is_written = true;
+    do {
+        size_t room = PLATFORM_USB_BUFFER_SIZE - used;
+        size_t chunk = length - done < room ? (size_t)(length - done) : room;
+        if (*is_complete && chunk > 0 && !platform_album_read(file, offset + done, session->buffer + used, chunk)) *is_complete = false;
+        if (!*is_complete) memset(session->buffer + used, 0, chunk);
+
+        done += chunk;
+        is_written = platform_usb_write(session->buffer, used + chunk, done == length, WRITE_TIMEOUT_MS);
+        if (is_written) add_sent(session, chunk);
+        if (is_written) add_activity_progress(session, chunk);
+        used = 0;
+    } while (is_written && done < length);
+
+    return is_written;
+}
+
+/**
  * @brief Answers GetDeviceInfo: what the device is and what it answers.
  * @param session Session.
  * @return false when the USB port failed.
@@ -1084,13 +1371,23 @@ static bool handle_get_storage_ids(MtpSession *session) {
 
 /**
  * @brief Reads the size and free space behind a storage: the console memory for an install drive aimed at it,
- * the microSD otherwise.
+ * the size of its files for the album, the microSD otherwise.
+ * @param session Session.
  * @param storage Storage.
  * @param total Receives the size, in bytes.
  * @param free_space Receives the free space, in bytes.
  * @return false when they cannot be read.
  */
-static bool read_storage_space(const MtpStorage *storage, uint64_t *total, uint64_t *free_space) {
+static bool read_storage_space(const MtpSession *session, const MtpStorage *storage, uint64_t *total, uint64_t *free_space) {
+    // The album shows the size of its screenshots and videos, full since nothing can be added
+    if (storage->is_album) {
+        *total = 0;
+        *free_space = 0;
+        for (int index = 0; index < session->album_file_count; index++) *total += session->album_files[index].size;
+        return true;
+    }
+
+
     bool is_console = storage->is_install && storage->install_storage == INSTALL_STORAGE_NAND;
     return is_console ? platform_read_console_space(total, free_space) : platform_read_sd_space(total, free_space);
 }
@@ -1106,7 +1403,8 @@ static bool handle_get_storage_info(MtpSession *session) {
 
     uint64_t total = 0;
     uint64_t free_space = 0;
-    read_storage_space(storage, &total, &free_space);
+    if (storage->is_album) list_album(session);
+    read_storage_space(session, storage, &total, &free_space);
 
     ByteBuffer buffer;
     byte_buffer_init(&buffer);
@@ -1241,7 +1539,12 @@ static bool handle_get_object_info(MtpSession *session) {
  */
 static bool send_object(MtpSession *session, const ObjectDetails *details, uint64_t offset, uint64_t length, bool is_length_returned) {
     bool is_complete = false;
-    if (!send_file(session, details->path, offset, length, &is_complete)) return false;
+    const MtpObject *object = get_object(session, details->handle);
+    bool is_album = is_album_storage(session, details->storage_id);
+    bool is_sent = is_album
+        ? send_album_file(session, &session->album_files[object->album_index], offset, length, &is_complete)
+        : send_file(session, details->path, offset, length, &is_complete);
+    if (!is_sent) return false;
 
     if (!is_complete) {
         LOG_ERROR("MTP: %s could not be read", details->name);
@@ -1268,13 +1571,22 @@ static bool handle_get_object(MtpSession *session) {
     Uint64 start = SDL_GetTicks64();
     begin_activity(session, MTP_ACTIVITY_SENT, details.name, folder, details.size, INSTALL_STORAGE_SD_CARD);
     bool is_sent = send_object(session, &details, 0, details.size, false);
-    end_activity(session, is_sent, NULL);
-
     double seconds = (double)(SDL_GetTicks64() - start) / 1000.0;
-    double megabytes = (double)details.size / BYTES_PER_MEGABYTE;
-    const char *state = is_sent ? "sent" : "not sent, the PC stopped reading";
-    LOG_INFO("MTP: %s %s, %.1f MB in %.1f s, %.2f MB/s", details.name, state, megabytes, seconds, seconds > 0.0 ? megabytes / seconds : 0.0);
-    return is_sent;
+
+    if (is_sent) {
+        end_activity(session, true, NULL);
+        double megabytes = (double)details.size / BYTES_PER_MEGABYTE;
+        LOG_INFO("MTP: %s sent, %.1f MB in %.1f s, %.2f MB/s", details.name, megabytes, seconds, seconds > 0.0 ? megabytes / seconds : 0.0);
+        return true;
+    }
+
+    // A read the PC cancelled is no failure: players cancel to jump elsewhere in the file
+    bool is_dropped = platform_usb_is_cancelled();
+    uint64_t done = is_dropped ? drop_activity(session) : 0;
+    if (!is_dropped) end_activity(session, false, NULL);
+    const char *state = is_dropped ? "cancelled by the PC" : "the PC is gone";
+    LOG_INFO("MTP: %s not sent, %s, %.1f MB of %.1f MB", details.name, state, (double)done / BYTES_PER_MEGABYTE, (double)details.size / BYTES_PER_MEGABYTE);
+    return false;
 }
 
 /**
@@ -1507,10 +1819,11 @@ typedef bool (*DataConsumer)(void *context, const uint8_t *data, size_t size);
 /**
  * @brief Reads one block of the data phase into the buffer, waiting by steps so that a stop is seen.
  * @param session Session.
- * @return Number of bytes read, -1 when the PC is gone, stalled or the server stops.
+ * @return Number of bytes read, -1 when the PC is gone, cancelled or the server stops.
  */
 static int64_t read_block(MtpSession *session) {
-    for (int waited = 0; waited < DATA_TIMEOUT_MS && !is_cancelled(session); waited += READ_STEP_MS) {
+    // The PC may pause as long as it stays: only a cancel, the cable or the server stop the wait
+    while (!is_cancelled(session)) {
         int64_t size = platform_usb_read(session->buffer, PLATFORM_USB_BUFFER_SIZE, READ_STEP_MS);
         if (size != 0) return size;
     }
@@ -1525,7 +1838,7 @@ static int64_t read_block(MtpSession *session) {
  * @param consume Destination.
  * @param context Context of the destination.
  * @param is_consumed Receives false when the destination refused some bytes.
- * @param received Receives the number of bytes of data.
+ * @param received Receives the number of bytes of data, so far when it stops.
  * @return false when the USB port failed or the PC sent no data.
  */
 static bool receive_data(MtpSession *session, uint64_t expected, DataConsumer consume, void *context, bool *is_consumed, uint64_t *received) {
@@ -1555,7 +1868,11 @@ static bool receive_data(MtpSession *session, uint64_t expected, DataConsumer co
         if (total != SIZE_UNKNOWN ? done >= total : is_short) break;
 
         size = read_block(session);
-        if (size < 0) return false;
+        if (size < 0) {
+            *received = done - CONTAINER_HEADER_SIZE;
+            return false;
+        }
+
         start = 0;
     }
 
@@ -1877,7 +2194,7 @@ static uint16_t create_object(MtpSession *session, uint32_t storage_id, uint32_t
     } else {
         uint64_t total = 0;
         uint64_t free_space = 0;
-        if (size != SIZE_UNKNOWN && read_storage_space(storage, &total, &free_space) && size > free_space) return RESPONSE_STORE_FULL;
+        if (size != SIZE_UNKNOWN && read_storage_space(session, storage, &total, &free_space) && size > free_space) return RESPONSE_STORE_FULL;
     }
 
     *handle = add_object(session, storage_id, parent, name);
@@ -2077,6 +2394,7 @@ static bool receive_install(MtpSession *session, uint32_t handle) {
     WriterFeed feed = { session, writer, NULL, 0 };
     bool is_read = receive_data(session, session->pending_size, writer != NULL ? feed_writer : consume_nothing, &feed, &is_consumed, &received);
     if (feed.block != NULL) file_writer_commit(writer, feed.used);
+    bool is_cancelled = !is_read && answer_cancel(session, writer);
 
     // Once every byte is in, the contents are checked and the title recorded
     double install_seconds = 0.0;
@@ -2086,7 +2404,7 @@ static bool receive_install(MtpSession *session, uint32_t handle) {
 
     double seconds = (double)(SDL_GetTicks64() - start) / 1000.0;
     double megabytes = (double)received / BYTES_PER_MEGABYTE;
-    const char *state = is_installed ? "installed" : "not installed";
+    const char *state = is_installed ? "installed" : is_cancelled ? "not installed, cancelled by the PC" : "not installed";
     double speed = seconds > 0.0 ? megabytes / seconds : 0.0;
     LOG_INFO("MTP: %s %s, %.1f MB in %.1f s, %.2f MB/s, %.1f s installing", name, state, megabytes, seconds, speed, install_seconds);
     if (!is_installed) LOG_ERROR("MTP: installation of %s failed, reason %d", name, installer != NULL ? (int)installer_get_error(installer) : -1);
@@ -2138,6 +2456,7 @@ static bool handle_send_object(MtpSession *session) {
     WriterFeed feed = { session, writer, NULL, 0 };
     bool is_read = receive_data(session, session->pending_size, writer != NULL ? feed_writer : consume_nothing, &feed, &is_consumed, &received);
     if (feed.block != NULL) file_writer_commit(writer, feed.used);
+    bool is_cancelled = !is_read && answer_cancel(session, writer);
 
     double write_seconds = 0.0;
     bool is_written = writer != NULL && file_writer_finish(writer, &write_seconds) && is_consumed;
@@ -2147,7 +2466,7 @@ static bool handle_send_object(MtpSession *session) {
     end_activity(session, is_done, NULL);
 
     const char *state = "received";
-    if (!is_read) state = "not received, the PC stopped sending";
+    if (!is_read) state = is_cancelled ? "not received, cancelled by the PC" : "not received, the PC is gone";
     else if (!is_written) state = "not received, the microSD refused it";
     else if (!is_complete) state = "not received, the size differs from the one announced";
     if (is_read && !is_complete) LOG_WARN("MTP: %llu bytes announced", (unsigned long long)session->pending_size);
@@ -2323,6 +2642,8 @@ void mtp_session_destroy(MtpSession *session) {
     if (session == NULL) return;
 
     if (session->objects != NULL && session->buckets != NULL) clear_objects(session);
+    free(session->album_files);
+    free(session->album_games);
     free(session->objects);
     free(session->buckets);
     platform_usb_free(session->buffer);
@@ -2340,10 +2661,12 @@ void mtp_session_cancel(MtpSession *session) {
     SDL_AtomicSet(&session->is_cancelled, 1);
 }
 
-bool mtp_session_handle_command(MtpSession *session, const uint8_t *command, size_t size) {
-    // A data container left by a command already refused is dropped
-    if (!parse_command(command, size, &session->command)) return true;
-
+/**
+ * @brief Runs a command of the PC.
+ * @param session Session, whose command is read.
+ * @return false when the USB port failed.
+ */
+static bool run_command(MtpSession *session) {
     uint16_t code = session->command.code;
     if (!session->is_open && code != OPERATION_GET_DEVICE_INFO && code != OPERATION_OPEN_SESSION)
         return send_response(session, RESPONSE_SESSION_NOT_OPEN);
@@ -2375,6 +2698,21 @@ bool mtp_session_handle_command(MtpSession *session, const uint8_t *command, siz
     case OPERATION_SET_OBJECT_PROP_VALUE: return handle_set_object_prop_value(session);
     default: return send_response(session, RESPONSE_OPERATION_NOT_SUPPORTED);
     }
+}
+
+bool mtp_session_handle_command(MtpSession *session, const uint8_t *command, size_t size) {
+    // A data container left by a command already refused is dropped
+    if (!parse_command(command, size, &session->command)) return true;
+
+    bool is_answered = run_command(session);
+    bool is_cancelled = session->is_cancel_answered || platform_usb_is_cancelled();
+    session->is_cancel_answered = false;
+    if (is_answered || !is_cancelled) return is_answered;
+
+    // The PC cancelled the transfer: it expects no response, only the device ready again
+    LOG_INFO("MTP: transfer cancelled by the PC");
+    platform_usb_end_cancel();
+    return true;
 }
 
 void mtp_session_get_status(MtpSession *session, MtpStatus *status) {

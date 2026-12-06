@@ -15,6 +15,8 @@ typedef struct {
     bool is_install_enabled;
     /** Where those files are installed. */
     InstallStorage install_storage;
+    /** Shows a drive with the screenshots and videos of the album, read only. */
+    bool is_album_shown;
 } MtpConfig;
 
 /**

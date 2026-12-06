@@ -9,6 +9,7 @@
 #endif
 
 #include "features/transfers/mtp_session.h"
+#include "platform/album.h"
 #include "platform/platform.h"
 #include "platform/usb.h"
 #include "shared/byte_buffer.h"
@@ -18,6 +19,14 @@
 #define ROOT "test_mtp_sd"
 #define STORAGE_ID 0x00010001u
 #define INSTALL_STORAGE_ID 0x00020001u
+#define ALBUM_STORAGE_ID 0x00030001u
+#define RESPONSE_STORE_READ_ONLY 0x200E
+#define FORMAT_EXIF_JPEG 0x3801
+#define GAME_A 0x0100000000001000ull
+#define GAME_B 0x0100000000002000ull
+/** A video read in several blocks. */
+#define VIDEO_SIZE (PLATFORM_USB_BUFFER_SIZE + 4321)
+#define IMAGE_SIZE 1000
 #define RESPONSE_GENERAL_ERROR 0x2002
 #define RESPONSE_ACCESS_DENIED 0x200F
 #define RESPONSE_INVALID_OBJECT_FORMAT_CODE 0x200B
@@ -107,6 +116,47 @@ const char *platform_get_sd_root(void) {
     return "test_mtp_install";
 }
 
+/** Album of the tests: two games, a screenshot and a video in the first, two screenshots of the same second in the second. */
+static const PlatformAlbumFile ALBUM_FILES[] = {
+    { .application_id = GAME_A, .size = IMAGE_SIZE, .year = 2026, .month = 12, .day = 6, .hour = 18, .minute = 42, .second = 7 },
+    { .application_id = GAME_A, .size = VIDEO_SIZE, .is_video = true, .year = 2026, .month = 12, .day = 6, .hour = 18, .minute = 43, .second = 0 },
+    { .application_id = GAME_B, .size = IMAGE_SIZE, .year = 2025, .month = 1, .day = 2, .hour = 3, .minute = 4, .second = 5 },
+    { .application_id = GAME_B, .size = IMAGE_SIZE, .year = 2025, .month = 1, .day = 2, .hour = 3, .minute = 4, .second = 5, .index = 1 },
+};
+
+/**
+ * @brief Gets the byte an album file holds at an offset.
+ * @param file Album file.
+ * @param offset Offset.
+ * @return The byte.
+ */
+static uint8_t get_album_byte(const PlatformAlbumFile *file, uint64_t offset) {
+    return (uint8_t)(offset * 3 + file->minute);
+}
+
+bool platform_album_open(void) {
+    return true;
+}
+
+void platform_album_close(void) {
+}
+
+int platform_album_list(PlatformAlbumFile **files) {
+    *files = malloc(sizeof(ALBUM_FILES));
+    if (*files == NULL) return 0;
+
+    memcpy(*files, ALBUM_FILES, sizeof(ALBUM_FILES));
+    return (int)(sizeof(ALBUM_FILES) / sizeof(ALBUM_FILES[0]));
+}
+
+bool platform_album_read(const PlatformAlbumFile *file, uint64_t offset, void *buffer, size_t size) {
+    if (offset + size > file->size) return false;
+
+    uint8_t *bytes = buffer;
+    for (size_t index = 0; index < size; index++) bytes[index] = get_album_byte(file, offset + index);
+    return true;
+}
+
 bool platform_usb_open(void) {
     return true;
 }
@@ -116,6 +166,16 @@ void platform_usb_close(void) {
 
 bool platform_usb_is_configured(void) {
     return true;
+}
+
+void platform_usb_interrupt(void) {
+}
+
+bool platform_usb_is_cancelled(void) {
+    return false;
+}
+
+void platform_usb_end_cancel(void) {
 }
 
 void *platform_usb_alloc(void) {
@@ -627,6 +687,54 @@ static void test_install_storage(MtpSession *session) {
     CHECK(!is_existing(ROOT "/game.nsp"));
 }
 
+/**
+ * @brief Checks the album: a folder per game, files named by their date, read through the album service, read only.
+ */
+static void test_album(void) {
+    MtpStorage storage = { .id = ALBUM_STORAGE_ID, .name = "Album", .root = "album:", .is_read_only = true, .is_album = true };
+    MtpSession *session = mtp_session_create(&storage, 1);
+    CHECK(session != NULL);
+    if (session == NULL) return;
+
+    uint32_t session_id = 1;
+    run(session, OPERATION_OPEN_SESSION, &session_id, 1);
+
+    uint32_t root[] = { ALBUM_STORAGE_ID, 0, ALL };
+    Answer listing = run(session, OPERATION_GET_OBJECT_HANDLES, root, 3);
+    CHECK_INT_EQ(byte_read_u32(listing.data), 2);
+    uint32_t game_a = find_handle(session, &listing, "0100000000001000");
+    CHECK(game_a != 0);
+
+    uint32_t in_game[] = { ALBUM_STORAGE_ID, 0, game_a };
+    listing = run(session, OPERATION_GET_OBJECT_HANDLES, in_game, 3);
+    CHECK_INT_EQ(byte_read_u32(listing.data), 2);
+    uint32_t image = find_handle(session, &listing, "2026-12-06 18-42-07.jpg");
+    listing = run(session, OPERATION_GET_OBJECT_HANDLES, in_game, 3);
+    uint32_t video = find_handle(session, &listing, "2026-12-06 18-43-00.mp4");
+    CHECK(image != 0 && video != 0);
+
+    Answer answer = run(session, OPERATION_GET_OBJECT_INFO, &image, 1);
+    CHECK_INT_EQ(answer.data[4] | (answer.data[5] << 8), FORMAT_EXIF_JPEG);
+
+    // The video comes in several blocks, read through the album
+    answer = run(session, OPERATION_GET_OBJECT, &video, 1);
+    CHECK_INT_EQ(answer.response, RESPONSE_OK);
+    bool is_matching = answer.data_size == VIDEO_SIZE;
+    for (size_t index = 0; is_matching && index < VIDEO_SIZE; index++) is_matching = answer.data[index] == get_album_byte(&ALBUM_FILES[1], index);
+    CHECK(is_matching);
+
+    // Two screenshots of the same second keep apart
+    listing = run(session, OPERATION_GET_OBJECT_HANDLES, root, 3);
+    uint32_t game_b = find_handle(session, &listing, "0100000000002000");
+    uint32_t in_game_b[] = { ALBUM_STORAGE_ID, 0, game_b };
+    listing = run(session, OPERATION_GET_OBJECT_HANDLES, in_game_b, 3);
+    CHECK(find_handle(session, &listing, "2025-01-02 03-04-05 (2).jpg") != 0);
+
+    answer = run(session, OPERATION_DELETE_OBJECT, &image, 1);
+    CHECK_INT_EQ(answer.response, RESPONSE_STORE_READ_ONLY);
+    mtp_session_destroy(session);
+}
+
 int main(void) {
     byte_buffer_init(&s_capture.bytes);
     byte_buffer_init(&s_incoming);
@@ -647,6 +755,7 @@ int main(void) {
         test_property_lists(session);
         test_writes(session, big);
         test_install_storage(session);
+        test_album();
         mtp_session_destroy(session);
     }
 

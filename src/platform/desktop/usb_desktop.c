@@ -11,8 +11,18 @@ bool platform_usb_open(void) {
 void platform_usb_close(void) {
 }
 
+void platform_usb_interrupt(void) {
+}
+
 bool platform_usb_is_configured(void) {
     return false;
+}
+
+bool platform_usb_is_cancelled(void) {
+    return false;
+}
+
+void platform_usb_end_cancel(void) {
 }
 
 void *platform_usb_alloc(void) {

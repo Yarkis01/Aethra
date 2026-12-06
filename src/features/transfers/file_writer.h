@@ -64,6 +64,13 @@ void file_writer_commit(FileWriter *writer, size_t size);
 bool file_writer_is_failed(FileWriter *writer);
 
 /**
+ * @brief Drops the blocks still queued instead of writing them, for a transfer given up: file_writer_finish() then
+ * returns false at once, after the block being written.
+ * @param writer Writer.
+ */
+void file_writer_cancel(FileWriter *writer);
+
+/**
  * @brief Writes the blocks still queued, waits for the thread and closes the file.
  * @param writer Writer, released. Safe on NULL.
  * @param write_seconds Receives the time spent writing; may be NULL.

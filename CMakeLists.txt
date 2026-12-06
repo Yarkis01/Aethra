@@ -82,6 +82,7 @@ set(COMMON_SOURCES
 
 if(NINTENDO_SWITCH)
     set(PLATFORM_SOURCES
+        src/platform/switch/album_switch.c
         src/platform/switch/forwarder_switch.c
         src/platform/switch/sha256_switch.c
         src/platform/switch/install_switch.c
@@ -91,6 +92,7 @@ if(NINTENDO_SWITCH)
     )
 else()
     set(PLATFORM_SOURCES
+        src/platform/desktop/album_desktop.c
         src/platform/desktop/input_script.c
         src/platform/desktop/install_desktop.c
         src/platform/desktop/platform_desktop.c

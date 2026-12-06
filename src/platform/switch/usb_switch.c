@@ -41,6 +41,23 @@
 
 /** The USB port reads and writes memory pages. */
 #define BUFFER_ALIGNMENT 0x1000
+
+// Requests of the still image class the PC sends on the control endpoint, beside the bulk transfers
+#define REQUEST_CANCEL 0x64
+#define REQUEST_DEVICE_RESET 0x66
+#define REQUEST_GET_DEVICE_STATUS 0x67
+#define STATUS_OK 0x2001
+#define STATUS_DEVICE_BUSY 0x2019
+/** Length of the status sent back: its length and its code, 2 bytes each. */
+#define DEVICE_STATUS_LENGTH 4
+#define CONTROL_BUFFER_SIZE 0x1000
+#define CONTROL_TIMEOUT_NS (1000 * NANOSECONDS_PER_MILLISECOND)
+/** A transfer that failed because the PC cancelled it. */
+#define TRANSFER_CANCELLED -2
+/** A transfer left because the PC is gone or the wait was interrupted. */
+#define TRANSFER_ABORTED -3
+/** Steps of the waits, between which the cable and the interruption are looked at. */
+#define WAIT_STEP_NS (100 * NANOSECONDS_PER_MILLISECOND)
 #define NANOSECONDS_PER_MILLISECOND 1000000ULL
 /** Longest wait for a cancelled transfer to give its result. */
 #define CANCEL_TIMEOUT_NS (100 * NANOSECONDS_PER_MILLISECOND)
@@ -73,9 +90,16 @@ typedef struct {
     void *read_buffer;
     /** Whether the bulk endpoint ends its transfers with an empty packet when they fill their last one. */
     bool is_zero_length_termination;
+    /** Data of the control requests, of CONTROL_BUFFER_SIZE bytes. */
+    uint8_t *control_buffer;
+    /** The PC cancelled the transfer in progress, which the session has not dropped yet. */
+    bool is_cancelled;
 } UsbDevice;
 
 static UsbDevice s_usb;
+
+/** Set from another thread to end the waits, before closing. */
+static volatile bool s_is_interrupted;
 
 /**
  * @brief Adds the strings the PC shows for the device.
@@ -217,24 +241,108 @@ static bool set_up_interface(void) {
 }
 
 /**
- * @brief Waits for a transfer posted on an endpoint.
+ * @brief Waits for a control transfer posted on the interface.
+ * @param is_in true for a transfer to the PC.
+ * @param urb Id of the transfer.
+ * @return false when it failed or timed out.
+ */
+static bool wait_control(bool is_in, u32 urb) {
+    Event *event = is_in ? &s_usb.interface->CtrlInCompletionEvent : &s_usb.interface->CtrlOutCompletionEvent;
+    if (R_FAILED(eventWait(event, CONTROL_TIMEOUT_NS))) return false;
+
+    eventClear(event);
+    UsbDsReportData report;
+    u32 requested = 0;
+    u32 transferred = 0;
+    Result result = is_in ? usbDsInterface_GetCtrlInReportData(s_usb.interface, &report) : usbDsInterface_GetCtrlOutReportData(s_usb.interface, &report);
+    return R_SUCCEEDED(result) && R_SUCCEEDED(usbDsParseReportData(&report, urb, &requested, &transferred));
+}
+
+/**
+ * @brief Runs one stage of a control transfer: data, or the empty status that ends it.
+ * @param is_in true to send to the PC, false to receive from it.
+ * @param size Bytes of the control buffer, 0 for a status.
+ * @return false when it failed.
+ */
+static bool run_control_stage(bool is_in, size_t size) {
+    u32 urb = 0;
+    armDCacheFlush(s_usb.control_buffer, CONTROL_BUFFER_SIZE);
+    Result result = is_in
+        ? usbDsInterface_CtrlInPostBufferAsync(s_usb.interface, s_usb.control_buffer, size, &urb)
+        : usbDsInterface_CtrlOutPostBufferAsync(s_usb.interface, s_usb.control_buffer, size, &urb);
+    bool is_done = R_SUCCEEDED(result) && wait_control(is_in, urb);
+    armDCacheFlush(s_usb.control_buffer, CONTROL_BUFFER_SIZE);
+    return is_done;
+}
+
+/**
+ * @brief Answers a request of the PC on the control endpoint: a cancel or a reset drops the transfer in progress,
+ * and the status tells the PC when the device is ready again.
+ */
+static void handle_setup(void) {
+    struct usb_control_setup setup;
+    if (R_FAILED(usbDsInterface_GetSetupPacket(s_usb.interface, &setup, sizeof(setup)))) return;
+
+    bool is_cancel = setup.bRequest == REQUEST_CANCEL || setup.bRequest == REQUEST_DEVICE_RESET;
+    size_t data_size = setup.wLength < CONTROL_BUFFER_SIZE ? setup.wLength : CONTROL_BUFFER_SIZE;
+    if (is_cancel) {
+        // The data of a cancel, its code and the transaction, only needs to be read: one transfer runs at a time
+        if (data_size > 0) run_control_stage(false, data_size);
+        run_control_stage(true, 0);
+        s_usb.is_cancelled = true;
+        return;
+    }
+
+    if (setup.bRequest == REQUEST_GET_DEVICE_STATUS) {
+        uint16_t code = s_usb.is_cancelled ? STATUS_DEVICE_BUSY : STATUS_OK;
+        uint16_t status[] = { DEVICE_STATUS_LENGTH, code };
+        memcpy(s_usb.control_buffer, status, sizeof(status));
+        if (run_control_stage(true, DEVICE_STATUS_LENGTH)) run_control_stage(false, 0);
+        return;
+    }
+
+    usbDsInterface_StallCtrl(s_usb.interface);
+}
+
+/**
+ * @brief Waits for a transfer posted on an endpoint, answering the control requests that come meanwhile.
  * @param endpoint Endpoint.
  * @param urb Id of the transfer.
  * @param timeout_ns Longest wait, in nanoseconds.
  * @param transferred Receives the bytes moved.
- * @return 1 once done, 0 when the wait timed out, -1 when the transfer failed.
+ * @return 1 once done, 0 when the wait timed out, -1 when the transfer failed, TRANSFER_CANCELLED when the PC
+ * cancelled it, TRANSFER_ABORTED when the PC is gone or the wait was interrupted.
  */
-static int wait_transfer(UsbDsEndpoint *endpoint, u32 urb, u64 timeout_ns, u32 *transferred) {
-    Result result = eventWait(&endpoint->CompletionEvent, timeout_ns);
-    if (result == KERNELRESULT(TimedOut)) return 0;
-    if (R_FAILED(result)) return -1;
+static int wait_transfer(UsbDsEndpoint *endpoint, u32 urb, int timeout_ms, u32 *transferred) {
+    u64 start = armGetSystemTick();
+    for (;;) {
+        // Waits by steps: the cable may come out and the server stop while the PC holds the transfer
+        u64 elapsed = armTicksToNs(armGetSystemTick() - start);
+        bool has_timeout = timeout_ms != PLATFORM_USB_NO_TIMEOUT;
+        u64 timeout_ns = (u64)timeout_ms * NANOSECONDS_PER_MILLISECOND;
+        if (has_timeout && elapsed >= timeout_ns) return 0;
+        if (s_is_interrupted || !platform_usb_is_configured()) return TRANSFER_ABORTED;
 
-    eventClear(&endpoint->CompletionEvent);
-    UsbDsReportData report;
-    u32 requested = 0;
-    if (R_FAILED(usbDsEndpoint_GetReportData(endpoint, &report))) return -1;
-    if (R_FAILED(usbDsParseReportData(&report, urb, &requested, transferred))) return -1;
-    return 1;
+        u64 step = has_timeout && timeout_ns - elapsed < WAIT_STEP_NS ? timeout_ns - elapsed : WAIT_STEP_NS;
+        s32 index = -1;
+        Result result = waitMulti(&index, step, waiterForEvent(&endpoint->CompletionEvent), waiterForEvent(&s_usb.interface->SetupEvent));
+        if (result == KERNELRESULT(TimedOut)) continue;
+        if (R_FAILED(result)) return -1;
+
+        if (index == 1) {
+            eventClear(&s_usb.interface->SetupEvent);
+            handle_setup();
+            if (s_usb.is_cancelled) return TRANSFER_CANCELLED;
+            continue;
+        }
+
+        eventClear(&endpoint->CompletionEvent);
+        UsbDsReportData report;
+        u32 requested = 0;
+        if (R_FAILED(usbDsEndpoint_GetReportData(endpoint, &report))) return -1;
+        if (R_FAILED(usbDsParseReportData(&report, urb, &requested, transferred))) return -1;
+        return 1;
+    }
 }
 
 /**
@@ -260,8 +368,11 @@ bool platform_usb_open(void) {
     }
 
     s_usb = (UsbDevice){ 0 };
-    if (!set_device_descriptors() || !set_up_interface()) {
+    s_is_interrupted = false;
+    s_usb.control_buffer = aligned_alloc(BUFFER_ALIGNMENT, CONTROL_BUFFER_SIZE);
+    if (s_usb.control_buffer == NULL || !set_device_descriptors() || !set_up_interface()) {
         usbDsExit();
+        free(s_usb.control_buffer);
         s_usb = (UsbDevice){ 0 };
         return false;
     }
@@ -275,12 +386,25 @@ void platform_usb_close(void) {
 
     if (s_usb.is_read_pending) cancel_transfer(s_usb.bulk_out);
     usbDsExit();
+    free(s_usb.control_buffer);
     s_usb = (UsbDevice){ 0 };
 }
 
 bool platform_usb_is_configured(void) {
     UsbState state = UsbState_Detached;
     return s_usb.is_open && R_SUCCEEDED(usbDsGetState(&state)) && state == UsbState_Configured;
+}
+
+void platform_usb_interrupt(void) {
+    s_is_interrupted = true;
+}
+
+bool platform_usb_is_cancelled(void) {
+    return s_usb.is_cancelled;
+}
+
+void platform_usb_end_cancel(void) {
+    s_usb.is_cancelled = false;
 }
 
 void *platform_usb_alloc(void) {
@@ -292,7 +416,7 @@ void platform_usb_free(void *buffer) {
 }
 
 int64_t platform_usb_read(void *buffer, size_t size, int timeout_ms) {
-    if (!s_usb.is_open) return -1;
+    if (!s_usb.is_open || s_usb.is_cancelled) return -1;
 
     // A read left by an aborted transfer, in another buffer, is dropped
     if (s_usb.is_read_pending && s_usb.read_buffer != buffer) {
@@ -309,9 +433,10 @@ int64_t platform_usb_read(void *buffer, size_t size, int timeout_ms) {
     }
 
     u32 transferred = 0;
-    int state = wait_transfer(s_usb.bulk_out, s_usb.read_urb, (u64)timeout_ms * NANOSECONDS_PER_MILLISECOND, &transferred);
+    int state = wait_transfer(s_usb.bulk_out, s_usb.read_urb, timeout_ms, &transferred);
     if (state == 0) return 0;
 
+    if (state == TRANSFER_CANCELLED || state == TRANSFER_ABORTED) cancel_transfer(s_usb.bulk_out);
     s_usb.is_read_pending = false;
     if (state < 0) return -1;
 
@@ -320,7 +445,7 @@ int64_t platform_usb_read(void *buffer, size_t size, int timeout_ms) {
 }
 
 bool platform_usb_write(const void *buffer, size_t size, bool is_transfer_end, int timeout_ms) {
-    if (!s_usb.is_open) return false;
+    if (!s_usb.is_open || s_usb.is_cancelled) return false;
 
     // Only the end of a transfer may close it with an empty packet, the PC would stop reading too soon otherwise
     if (s_usb.is_zero_length_termination != is_transfer_end) {
@@ -334,7 +459,7 @@ bool platform_usb_write(const void *buffer, size_t size, bool is_transfer_end, i
     if (R_FAILED(usbDsEndpoint_PostBufferAsync(s_usb.bulk_in, bytes, size, &urb))) return false;
 
     u32 transferred = 0;
-    int state = wait_transfer(s_usb.bulk_in, urb, (u64)timeout_ms * NANOSECONDS_PER_MILLISECOND, &transferred);
-    if (state == 0) cancel_transfer(s_usb.bulk_in);
+    int state = wait_transfer(s_usb.bulk_in, urb, timeout_ms, &transferred);
+    if (state != 1) cancel_transfer(s_usb.bulk_in);
     return state > 0 && transferred == size;
 }

@@ -239,12 +239,19 @@ bool platform_install_read_meta(PlatformInstall *install, const uint8_t *content
 }
 
 bool platform_install_read_name(uint64_t application_id, char *name, char *version) {
-    // The control data of a recorded game comes from ns, which decrypts it with the ticket already imported
+    // The control data of a recorded game comes from ns, which decrypts it with the ticket already imported.
+    // ns is opened here as well: the album asks for names outside of an installation
     NsApplicationControlData *data = malloc(sizeof(NsApplicationControlData));
     if (data == NULL) return false;
 
+    if (R_FAILED(nsInitialize())) {
+        free(data);
+        return false;
+    }
+
     u64 size = 0;
     Result result = nsGetApplicationControlData(NsApplicationControlSource_Storage, application_id, data, sizeof(*data), &size);
+    nsExit();
     bool is_read = R_SUCCEEDED(result) && size >= sizeof(NacpStruct);
     if (!is_read) LOG_WARN("Install: cannot read the name of %016lX (0x%X)", application_id, result);
 

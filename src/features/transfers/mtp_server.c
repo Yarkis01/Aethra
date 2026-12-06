@@ -5,6 +5,7 @@
 
 #include <SDL.h>
 
+#include "platform/album.h"
 #include "platform/usb.h"
 #include "shared/i18n/i18n.h"
 #include "shared/logger.h"
@@ -16,6 +17,9 @@
 #define INSTALL_STORAGE_ID 0x00020001
 /** Root of the install storage: a name only, nothing is read or written there. */
 #define INSTALL_STORAGE_ROOT "install:"
+#define ALBUM_STORAGE_ID 0x00030001
+/** Root of the album storage: a name only, the album service gives the files. */
+#define ALBUM_STORAGE_ROOT "album:"
 
 struct MtpServer {
     MtpSession *session;
@@ -24,6 +28,8 @@ struct MtpServer {
     SDL_Thread *thread;
     SDL_atomic_t is_stopping;
     SDL_atomic_t is_connected;
+    /** The album service is open, to close with the server. */
+    bool is_album_open;
 };
 
 /**
@@ -61,6 +67,12 @@ static int run_server(void *data) {
         int64_t size = platform_usb_read(server->command_buffer, PLATFORM_USB_BUFFER_SIZE, POLL_MS);
         if (size == 0) continue;
 
+        // A cancel between two commands has nothing to drop: the device is ready again at once
+        if (size < 0 && platform_usb_is_cancelled()) {
+            platform_usb_end_cancel();
+            continue;
+        }
+
         // The PC went away during the read: the cable is looked at again after a pause
         if (size < 0) {
             SDL_Delay(POLL_MS);
@@ -68,7 +80,7 @@ static int run_server(void *data) {
         }
 
         if (!mtp_session_handle_command(server->session, server->command_buffer, (size_t)size))
-            LOG_WARN("MTP: the PC stopped reading");
+            LOG_WARN("MTP: the PC is gone");
     }
 
     return 0;
@@ -78,19 +90,29 @@ MtpServer *mtp_server_start(const MtpConfig *config) {
     MtpServer *server = calloc(1, sizeof(MtpServer));
     if (server == NULL) return NULL;
 
-    // The microSD, and a drive whose NSP and XCI files are installed as they come
-    MtpStorage storages[2] = {
-        { .id = SD_STORAGE_ID, .name = SD_STORAGE_NAME },
-        { .id = INSTALL_STORAGE_ID, .root = INSTALL_STORAGE_ROOT, .is_install = true, .install_storage = config->install_storage },
-    };
-    snprintf(storages[0].root, sizeof(storages[0].root), "%s", config->sd_root);
-    snprintf(storages[1].name, sizeof(storages[1].name), "%s", i18n_get(STR_FTP_INSTALL_FOLDER));
+    // The microSD, a drive whose NSP and XCI files are installed as they come, and the album, as asked
+    MtpStorage storages[MTP_MAX_STORAGES];
+    int storage_count = 0;
+    storages[storage_count] = (MtpStorage){ .id = SD_STORAGE_ID, .name = SD_STORAGE_NAME };
+    snprintf(storages[storage_count++].root, sizeof(storages[0].root), "%s", config->sd_root);
+    if (config->is_install_enabled) {
+        storages[storage_count] = (MtpStorage){ .id = INSTALL_STORAGE_ID, .root = INSTALL_STORAGE_ROOT, .is_install = true, .install_storage = config->install_storage };
+        snprintf(storages[storage_count++].name, sizeof(storages[0].name), "%s", i18n_get(STR_FTP_INSTALL_FOLDER));
+    }
 
-    server->session = mtp_session_create(storages, config->is_install_enabled ? 2 : 1);
+    // Without its service the album is left out, the rest still works
+    server->is_album_open = config->is_album_shown && platform_album_open();
+    if (server->is_album_open) {
+        storages[storage_count] = (MtpStorage){ .id = ALBUM_STORAGE_ID, .root = ALBUM_STORAGE_ROOT, .is_read_only = true, .is_album = true };
+        snprintf(storages[storage_count++].name, sizeof(storages[0].name), "%s", i18n_get(STR_MTP_ALBUM_DRIVE));
+    }
+
+    server->session = mtp_session_create(storages, storage_count);
     server->command_buffer = platform_usb_alloc();
     if (server->session == NULL || server->command_buffer == NULL || !platform_usb_open()) {
         mtp_session_destroy(server->session);
         platform_usb_free(server->command_buffer);
+        if (server->is_album_open) platform_album_close();
         free(server);
         return NULL;
     }
@@ -101,6 +123,7 @@ MtpServer *mtp_server_start(const MtpConfig *config) {
         platform_usb_close();
         mtp_session_destroy(server->session);
         platform_usb_free(server->command_buffer);
+        if (server->is_album_open) platform_album_close();
         free(server);
         return NULL;
     }
@@ -114,10 +137,12 @@ void mtp_server_stop(MtpServer *server) {
 
     SDL_AtomicSet(&server->is_stopping, 1);
     mtp_session_cancel(server->session);
+    platform_usb_interrupt();
     SDL_WaitThread(server->thread, NULL);
     platform_usb_close();
     mtp_session_destroy(server->session);
     platform_usb_free(server->command_buffer);
+    if (server->is_album_open) platform_album_close();
     free(server);
     LOG_INFO("MTP: stopped");
 }

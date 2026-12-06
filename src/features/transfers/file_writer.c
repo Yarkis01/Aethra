@@ -240,6 +240,11 @@ bool file_writer_is_failed(FileWriter *writer) {
     return SDL_AtomicGet(&writer->is_failed) != 0;
 }
 
+void file_writer_cancel(FileWriter *writer) {
+    // The thread gives the blocks back without writing them once a write is marked as failed
+    SDL_AtomicSet(&writer->is_failed, 1);
+}
+
 bool file_writer_finish(FileWriter *writer, double *write_seconds) {
     if (writer == NULL) return false;
 

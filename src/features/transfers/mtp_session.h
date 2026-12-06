@@ -42,6 +42,8 @@ typedef struct {
     bool is_install;
     /** Where those files are installed. */
     InstallStorage install_storage;
+    /** Shows the screenshots and videos of the album, a folder per game; root is then unused. */
+    bool is_album;
 } MtpStorage;
 
 /**

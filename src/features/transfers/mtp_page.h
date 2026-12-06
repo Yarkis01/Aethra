@@ -45,6 +45,8 @@ typedef struct {
     MtpServer *server;
     /** Whether the install drive is shown. */
     bool is_install_enabled;
+    /** Whether the album drive is shown. */
+    bool is_album_shown;
 
     MtpServerStatus status;
     /** Revision and connection the texts show. */

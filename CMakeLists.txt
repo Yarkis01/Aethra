@@ -38,6 +38,9 @@ set(COMMON_SOURCES
     src/features/homebrew/homebrew_library.c
     src/features/homebrew/icon_picker.c
     src/features/homebrew/homebrew_tab.c
+    src/features/install/content_meta.c
+    src/features/install/installer.c
+    src/features/install/package_reader.c
     src/features/settings/settings_tab.c
     src/features/system/hekate_boot_entries.c
     src/features/system/system_tab.c
@@ -75,12 +78,14 @@ set(COMMON_SOURCES
 if(NINTENDO_SWITCH)
     set(PLATFORM_SOURCES
         src/platform/switch/forwarder_switch.c
+        src/platform/switch/install_switch.c
         src/platform/switch/platform_switch.c
         src/platform/switch/system_switch.c
     )
 else()
     set(PLATFORM_SOURCES
         src/platform/desktop/input_script.c
+        src/platform/desktop/install_desktop.c
         src/platform/desktop/platform_desktop.c
         src/platform/desktop/system_desktop.c
     )

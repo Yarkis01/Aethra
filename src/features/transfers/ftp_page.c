@@ -46,6 +46,7 @@
 #define CLIENTS_FONT_SIZE 15
 #define ACTIVITY_HEADER_GAP 14
 #define EMPTY_FONT_SIZE 16
+#define EMPTY_LINE_GAP 6
 
 #define ROW_HEIGHT 60
 #define ROW_WITH_BAR_HEIGHT 71
@@ -129,6 +130,35 @@ static void format_ago(uint32_t end_ticks, char *out, size_t length) {
     else snprintf(out, length, i18n_get(STR_FTP_HOURS_AGO_FORMAT), seconds / SECONDS_PER_HOUR);
 }
 
+/** Texts telling why an installation failed, indexed by InstallError. */
+static const StringId INSTALL_ERROR_TEXTS[] = {
+    [INSTALL_ERROR_NONE] = STR_INSTALL_ERROR_PACKAGE,
+    [INSTALL_ERROR_PACKAGE] = STR_INSTALL_ERROR_PACKAGE,
+    [INSTALL_ERROR_COMPRESSED] = STR_INSTALL_ERROR_COMPRESSED,
+    [INSTALL_ERROR_WRITE] = STR_INSTALL_ERROR_WRITE,
+    [INSTALL_ERROR_CORRUPT] = STR_INSTALL_ERROR_CORRUPT,
+    [INSTALL_ERROR_META] = STR_INSTALL_ERROR_META,
+    [INSTALL_ERROR_TICKET] = STR_INSTALL_ERROR_TICKET,
+    [INSTALL_ERROR_RECORD] = STR_INSTALL_ERROR_RECORD,
+};
+
+/**
+ * @brief Gets the progress shown by the bar of a transfer running: the contents installed, or the bytes sent.
+ * @param activity Transfer.
+ * @param progress Receives the progress, from 0 to 1.
+ * @return false when the transfer shows no bar: it ended, or its size is unknown.
+ */
+static bool get_bar_progress(const FtpActivity *activity, float *progress) {
+    if (activity->state != FTP_TRANSFER_RUNNING) return false;
+
+    uint64_t done = activity->is_install ? activity->install_done : activity->transferred;
+    uint64_t total = activity->is_install ? activity->install_total : activity->size;
+    if (total == 0) return false;
+
+    *progress = done >= total ? 1.0f : (float)done / (float)total;
+    return true;
+}
+
 /**
  * @brief Writes the state of a transfer: its progress, how long ago it ended, or that it was cut.
  * @param activity Transfer.
@@ -136,6 +166,12 @@ static void format_ago(uint32_t end_ticks, char *out, size_t length) {
  * @param length Size of the buffer.
  */
 static void format_state(const FtpActivity *activity, char *out, size_t length) {
+    if (activity->is_install && activity->state != FTP_TRANSFER_RUNNING) {
+        bool is_installed = activity->state == FTP_TRANSFER_DONE;
+        snprintf(out, length, "%s", i18n_get(is_installed ? STR_FTP_INSTALLED : STR_FTP_INSTALL_FAILED));
+        return;
+    }
+
     if (activity->state == FTP_TRANSFER_FAILED) {
         snprintf(out, length, "%s", i18n_get(STR_FTP_CUT));
         return;
@@ -147,13 +183,33 @@ static void format_state(const FtpActivity *activity, char *out, size_t length) 
     }
 
     // A file received has no known size: the client does not tell it
-    if (activity->size == 0) {
+    float progress = 0.0f;
+    if (!get_bar_progress(activity, &progress)) {
         snprintf(out, length, "%s", i18n_get(STR_FTP_IN_PROGRESS));
         return;
     }
 
-    int percent = (int)(activity->transferred * 100 / activity->size);
-    snprintf(out, length, i18n_get(STR_PERCENT_FORMAT), percent > 100 ? 100 : percent);
+    snprintf(out, length, i18n_get(STR_PERCENT_FORMAT), (int)(progress * 100.0f));
+}
+
+/**
+ * @brief Writes the detail of an installation: how much is installed, or why it failed.
+ * @param activity Transfer of the installation.
+ * @param out Buffer.
+ * @param length Size of the buffer.
+ */
+static void format_install_detail(const FtpActivity *activity, char *out, size_t length) {
+    if (activity->state == FTP_TRANSFER_FAILED) {
+        snprintf(out, length, "%s", i18n_get(INSTALL_ERROR_TEXTS[activity->install_error]));
+        return;
+    }
+
+    char amount[64];
+    bool is_done = activity->state == FTP_TRANSFER_DONE;
+    if (is_done || activity->install_total == 0) format_size(amount, sizeof(amount), is_done ? activity->install_total : activity->transferred);
+    else format_size_ratio(amount, sizeof(amount), activity->install_done, activity->install_total);
+
+    snprintf(out, length, i18n_get(is_done ? STR_FTP_INSTALLED_FORMAT : STR_FTP_INSTALLING_FORMAT), amount);
 }
 
 /**
@@ -163,6 +219,11 @@ static void format_state(const FtpActivity *activity, char *out, size_t length) 
  * @param length Size of the buffer.
  */
 static void format_detail(const FtpActivity *activity, char *out, size_t length) {
+    if (activity->is_install) {
+        format_install_detail(activity, out, length);
+        return;
+    }
+
     char folder[FTP_PATH_LENGTH + 8];
     format_folder(activity->folder, folder, sizeof(folder));
 
@@ -207,7 +268,9 @@ static void render_status_texts(FtpPage *page, Skin *skin) {
         text_texture_set(&row->state, renderer, skin_get_font(skin, ROW_STATE_FONT_SIZE, is_running), text, 0);
 
         int name_width = ROW_TEXT_WIDTH - (int)row->state.width - ROW_STATE_GAP;
-        text_texture_set_fitted(&row->name, renderer, skin_get_font(skin, ROW_NAME_FONT_SIZE, true), activity->name, name_width);
+        // An installation shows the name of its title once it is known
+        const char *name = activity->title[0] != '\0' ? activity->title : activity->name;
+        text_texture_set_fitted(&row->name, renderer, skin_get_font(skin, ROW_NAME_FONT_SIZE, true), name, name_width);
 
         format_detail(activity, text, sizeof(text));
         text_texture_set_fitted(&row->detail, renderer, skin_get_font(skin, ROW_DETAIL_FONT_SIZE, false), text, ROW_TEXT_WIDTH);
@@ -268,6 +331,9 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     snprintf(config.password, sizeof(config.password), "%s", settings->ftp_password);
     snprintf(config.root, sizeof(config.root), "%s", platform_get_sd_root());
     config.file_part_size = platform_get_file_part_size();
+    // The NSP and XCI sent to this folder are installed on the microSD
+    snprintf(config.install_folder, sizeof(config.install_folder), "%s", i18n_get(STR_FTP_INSTALL_FOLDER));
+    config.install_storage = INSTALL_STORAGE_SD_CARD;
 
     if (!platform_network_init()) return false;
 
@@ -288,6 +354,7 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     else snprintf(page->address, sizeof(page->address), "ftp://%s:%d", network->ip_address, settings->ftp_port);
     snprintf(page->network_name, sizeof(page->network_name), "%s", network->network_name);
     snprintf(page->user, sizeof(page->user), "%s", settings->ftp_user);
+    snprintf(page->install_folder, sizeof(page->install_folder), "%s", config.install_folder);
     page->is_read_only = settings->is_ftp_read_only;
     ftp_server_get_status(page->server, &page->status);
     ftp_page_refresh_texts(page, context);
@@ -306,7 +373,7 @@ void ftp_page_close(FtpPage *page) {
     dialog_close(&page->stop_dialog);
     TextTexture *texts[] = {
         &page->breadcrumb_root, &page->breadcrumb_page, &page->title, &page->hint, &page->address_text,
-        &page->activity_title, &page->clients, &page->empty, &page->info,
+        &page->activity_title, &page->clients, &page->empty, &page->empty_install, &page->info,
     };
     for (size_t index = 0; index < sizeof(texts) / sizeof(texts[0]); index++) text_texture_destroy(texts[index]);
 
@@ -336,6 +403,9 @@ void ftp_page_refresh_texts(FtpPage *page, TabContext *context) {
     text_texture_set_fitted(&page->address_text, renderer, skin_get_font(skin, ADDRESS_FONT_SIZE, true), page->address, address_width);
     text_texture_set(&page->activity_title, renderer, skin_get_font(skin, ACTIVITY_TITLE_FONT_SIZE, true), i18n_get(STR_FTP_ACTIVITY), 0);
     text_texture_set(&page->empty, renderer, skin_get_font(skin, EMPTY_FONT_SIZE, false), i18n_get(STR_FTP_ACTIVITY_EMPTY), 0);
+    char install_text[TEXT_LENGTH];
+    snprintf(install_text, sizeof(install_text), i18n_get(STR_FTP_EMPTY_INSTALL_FORMAT), page->install_folder);
+    text_texture_set(&page->empty_install, renderer, skin_get_font(skin, EMPTY_FONT_SIZE, false), install_text, 0);
     int info_width = LAYOUT_CONTENT_WIDTH - INFO_ICON_SIZE - INFO_ICON_GAP;
     text_texture_set(&page->info, renderer, skin_get_font(skin, INFO_FONT_SIZE, false), i18n_get(STR_FTP_AWAKE_INFO), info_width);
 
@@ -465,7 +535,8 @@ static void draw_row(const FtpPage *page, Skin *skin, const Theme *theme, int in
     const FtpActivity *activity = &page->status.activities[index];
     const FtpPageRow *row = &page->rows[index];
     bool is_running = activity->state == FTP_TRANSFER_RUNNING;
-    bool has_bar = is_running && activity->size > 0;
+    float progress = 0.0f;
+    bool has_bar = get_bar_progress(activity, &progress);
 
     // The transfer in progress stands out from the ones that ended
     if (is_running) draw_rounded_rect(skin, rect, THEME_RADIUS_INNER, theme->colors.surface_raised);
@@ -475,6 +546,7 @@ static void draw_row(const FtpPage *page, Skin *skin, const Theme *theme, int in
     SDL_FRect circle = { icon_x, center_y - ROW_ICON_SIZE / 2.0f, ROW_ICON_SIZE, ROW_ICON_SIZE };
     draw_rounded_rect(skin, circle, ROW_ICON_SIZE / 2, is_running ? theme->colors.accent_soft : theme->colors.surface_raised);
     IconId arrow = activity->direction == FTP_DIRECTION_RECEIVED ? ICON_ARROW_DOWN : ICON_ARROW_UP;
+    if (activity->is_install) arrow = ICON_INSTALL;
     float arrow_offset = (ROW_ICON_SIZE - ROW_ARROW_SIZE) / 2.0f;
     draw_icon(skin, arrow, ROW_ARROW_SIZE, icon_x + arrow_offset, circle.y + arrow_offset, is_running ? theme->colors.accent : theme->colors.text_secondary);
 
@@ -487,6 +559,7 @@ static void draw_row(const FtpPage *page, Skin *skin, const Theme *theme, int in
     SDL_Color state_color = theme->colors.text_secondary;
     if (is_running) state_color = theme->colors.text_primary;
     if (activity->state == FTP_TRANSFER_FAILED) state_color = theme->colors.warning;
+    if (activity->is_install && activity->state == FTP_TRANSFER_DONE) state_color = theme->colors.success;
     draw_text(skin->renderer, &row->name, x, y, theme->colors.text_primary);
     draw_text(skin->renderer, &row->state, right - row->state.width, y + (row->name.height - row->state.height) / 2.0f, state_color);
     y += row->name.height + ROW_LINE_GAP;
@@ -494,8 +567,6 @@ static void draw_row(const FtpPage *page, Skin *skin, const Theme *theme, int in
     if (has_bar) {
         SDL_FRect track = { x, y, right - x, ROW_BAR_HEIGHT };
         draw_rounded_rect(skin, track, ROW_BAR_HEIGHT / 2, theme->colors.background);
-        float progress = (float)activity->transferred / (float)activity->size;
-        if (progress > 1.0f) progress = 1.0f;
         if (progress * track.w >= ROW_BAR_HEIGHT) {
             draw_rounded_rect(skin, (SDL_FRect){ x, y, progress * track.w, ROW_BAR_HEIGHT }, ROW_BAR_HEIGHT / 2, theme->colors.accent);
         }
@@ -524,15 +595,18 @@ static void draw_activity_card(const FtpPage *page, Skin *skin, const Theme *the
     y += page->activity_title.height + ACTIVITY_HEADER_GAP;
 
     if (page->status.activity_count == 0) {
-        float empty_y = y + (card.y + card.h - CARD_PADDING - y - page->empty.height) / 2.0f;
+        float block_height = page->empty.height + EMPTY_LINE_GAP + page->empty_install.height;
+        float empty_y = y + (card.y + card.h - CARD_PADDING - y - block_height) / 2.0f;
         draw_text(skin->renderer, &page->empty, card.x + (card.w - page->empty.width) / 2.0f, empty_y, theme->colors.text_secondary);
+        float install_y = empty_y + page->empty.height + EMPTY_LINE_GAP;
+        draw_text(skin->renderer, &page->empty_install, card.x + (card.w - page->empty_install.width) / 2.0f, install_y, theme->colors.text_secondary);
         return;
     }
 
     float bottom = card.y + card.h - CARD_PADDING;
     for (int index = 0; index < page->status.activity_count; index++) {
-        const FtpActivity *activity = &page->status.activities[index];
-        bool has_bar = activity->state == FTP_TRANSFER_RUNNING && activity->size > 0;
+        float progress = 0.0f;
+        bool has_bar = get_bar_progress(&page->status.activities[index], &progress);
         float height = has_bar ? ROW_WITH_BAR_HEIGHT : ROW_HEIGHT;
         if (y + height > bottom) break;
 

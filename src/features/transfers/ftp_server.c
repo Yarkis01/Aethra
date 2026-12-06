@@ -354,6 +354,26 @@ static void build_real_path(FtpServer *server, const char *path, char *out) {
 }
 
 /**
+ * @brief Tells whether a path is the install folder, which only exists for the clients.
+ * @param server Server.
+ * @param path Resolved path.
+ * @return true for the install folder.
+ */
+static bool is_install_folder(const FtpServer *server, const char *path) {
+    return server->config.install_folder[0] != '\0' && path[0] == '/' && strcmp(path + 1, server->config.install_folder) == 0;
+}
+
+/**
+ * @brief Fills the information of a folder that has no file behind it.
+ * @param info Information to fill.
+ */
+static void fill_virtual_folder(struct stat *info) {
+    memset(info, 0, sizeof(*info));
+    info->st_mode = S_IFDIR;
+    info->st_mtime = time(NULL);
+}
+
+/**
  * @brief Reads the information of a path seen by the client.
  * @param server Server holding the root.
  * @param path Resolved path.
@@ -361,6 +381,11 @@ static void build_real_path(FtpServer *server, const char *path, char *out) {
  * @return false when the path does not exist.
  */
 static bool read_info(FtpServer *server, const char *path, struct stat *info) {
+    if (is_install_folder(server, path)) {
+        fill_virtual_folder(info);
+        return true;
+    }
+
     char real_path[REAL_PATH_LENGTH];
     build_real_path(server, path, real_path);
     if (stat(real_path, info) == 0) return true;
@@ -861,7 +886,15 @@ static void send_listing(FtpSession *session, const char *argument, ListingKind 
     writer->connection = connection;
     char real_path[REAL_PATH_LENGTH];
     build_real_path(server, path, real_path);
-    DIR *directory = S_ISDIR(info.st_mode) ? opendir(real_path) : NULL;
+    // The install folder shows at the root, and holds nothing
+    bool is_virtual = is_install_folder(server, path);
+    if (strcmp(path, "/") == 0 && server->config.install_folder[0] != '\0') {
+        struct stat folder_info;
+        fill_virtual_folder(&folder_info);
+        write_listing_entry(writer, kind, server->config.install_folder, &folder_info);
+    }
+
+    DIR *directory = S_ISDIR(info.st_mode) && !is_virtual ? opendir(real_path) : NULL;
     if (directory != NULL) {
         write_directory_entries(writer, kind, real_path, directory);
         closedir(directory);
@@ -1092,6 +1125,11 @@ static void handle_retr(FtpSession *session, const char *argument) {
  */
 typedef struct {
     FILE *file;
+    /** Installation fed instead of the file, for the install folder; NULL otherwise. */
+    Installer *installer;
+    FtpServer *server;
+    /** Transfer whose install progress is followed. */
+    uint32_t activity_id;
     /** Real path of the file, to turn it into a concatenation file. */
     const char *path;
     /** Size past which the file becomes a concatenation file, 0 for none. */
@@ -1171,6 +1209,43 @@ static bool write_block(FileWriter *writer, const char *data, size_t length) {
 }
 
 /**
+ * @brief Copies the progress of an installation into its transfer.
+ * @param server Server.
+ * @param id Number of the transfer.
+ * @param installer Installation.
+ */
+static void update_install_progress(FtpServer *server, uint32_t id, const Installer *installer) {
+    uint64_t done = 0;
+    uint64_t total = 0;
+    installer_get_progress(installer, &done, &total);
+
+    SDL_LockMutex(server->mutex);
+    FtpActivity *activity = find_activity(server, id);
+    if (activity != NULL) {
+        activity->install_done = done;
+        activity->install_total = total;
+    }
+
+    server->status.revision++;
+    SDL_UnlockMutex(server->mutex);
+}
+
+/**
+ * @brief Gives one block to the destination of the writer: the installation, or the file.
+ * @param writer Writer.
+ * @param data Bytes of the block.
+ * @param length Number of bytes.
+ * @return false when the destination refused it.
+ */
+static bool deliver_block(FileWriter *writer, const char *data, size_t length) {
+    if (writer->installer == NULL) return write_block(writer, data, length);
+
+    bool is_fed = installer_feed(writer->installer, (const uint8_t *)data, length);
+    update_install_progress(writer->server, writer->activity_id, writer->installer);
+    return is_fed;
+}
+
+/**
  * @brief Writes the blocks in the order they were filled, until the block that ends the file.
  * @param data FileWriter.
  * @return 0.
@@ -1185,7 +1260,7 @@ static int run_file_writer(void *data) {
         // After a failed write the blocks are only given back, so that the receiver never waits forever
         if (SDL_AtomicGet(&writer->is_failed) == 0) {
             Uint64 start = SDL_GetPerformanceCounter();
-            if (!write_block(writer, writer->buffers[index], length)) SDL_AtomicSet(&writer->is_failed, 1);
+            if (!deliver_block(writer, writer->buffers[index], length)) SDL_AtomicSet(&writer->is_failed, 1);
             writer->write_ticks += SDL_GetPerformanceCounter() - start;
         }
 
@@ -1367,6 +1442,107 @@ static FILE *open_received_file(const char *real_path, bool is_append, uint64_t 
 }
 
 /**
+ * @brief Marks a transfer as an installation, and records how it ended once it did.
+ * @param server Server.
+ * @param id Number of the transfer.
+ * @param installer Installation.
+ * @param is_ended true once the installation ended, to copy its error and the name of the title.
+ */
+static void set_install_state(FtpServer *server, uint32_t id, const Installer *installer, bool is_ended) {
+    SDL_LockMutex(server->mutex);
+    FtpActivity *activity = find_activity(server, id);
+    if (activity != NULL) {
+        activity->is_install = true;
+        if (is_ended) {
+            activity->install_error = installer_get_error(installer);
+            snprintf(activity->title, sizeof(activity->title), "%s", installer_get_name(installer));
+        }
+    }
+
+    server->status.revision++;
+    SDL_UnlockMutex(server->mutex);
+}
+
+/**
+ * @brief Installs an NSP or an XCI sent to the install folder, as its bytes come: nothing is written on the microSD.
+ * @param session Session.
+ * @param path Path of the file, inside the install folder.
+ * @param is_resumed true for APPE or after REST: an installation cannot be resumed.
+ */
+static void receive_install(FtpSession *session, const char *path, bool is_resumed) {
+    FtpServer *server = session->server;
+    PackageFormat format;
+    if (is_resumed) {
+        reply(session, "550 An installation cannot be resumed: send the file again");
+        return;
+    }
+
+    if (!package_get_format(path, &format)) {
+        reply(session, "553 Only NSP and XCI files can be installed");
+        return;
+    }
+
+    Installer *installer = installer_begin(format, server->config.install_storage);
+    FileWriter writer;
+    if (installer == NULL || !create_file_writer(&writer, NULL, path, 0, 0)) {
+        installer_free(installer);
+        reply(session, "451 Cannot start the installation");
+        return;
+    }
+
+    writer.installer = installer;
+    writer.server = server;
+    PlatformSocket connection = start_data_transfer(session);
+    uint32_t id = connection != PLATFORM_SOCKET_INVALID ? begin_activity(server, path, FTP_DIRECTION_RECEIVED, 0) : 0;
+    writer.activity_id = id;
+    SDL_Thread *thread = NULL;
+    if (connection != PLATFORM_SOCKET_INVALID) thread = SDL_CreateThreadWithStackSize(run_file_writer, "ftp_installer", WRITER_STACK_SIZE, &writer);
+
+    if (thread == NULL) {
+        if (connection != PLATFORM_SOCKET_INVALID) {
+            end_activity(server, id, false);
+            reply(session, "451 Cannot start the installation");
+        }
+
+        platform_socket_close(connection);
+        destroy_file_writer(&writer);
+        installer_free(installer);
+        return;
+    }
+
+    set_install_state(server, id, installer, false);
+    Uint64 start = SDL_GetPerformanceCounter();
+    uint64_t bytes = 0;
+    bool is_received = receive_into_file(server, connection, &writer, id, &bytes);
+    SDL_WaitThread(thread, NULL);
+    platform_socket_close(connection);
+
+    // Once every byte is in, the contents are checked and the title recorded
+    bool is_installed = is_received && SDL_AtomicGet(&writer.is_failed) == 0 && installer_finish(installer);
+    set_install_state(server, id, installer, true);
+    end_activity(server, id, is_installed);
+    destroy_file_writer(&writer);
+
+    // The failure is told just below, with its reason: no ", cut" here
+    log_transfer(path, is_installed ? "installed" : "not installed", true, bytes, get_seconds_since(start), -1.0);
+    if (!is_installed) LOG_ERROR("FTP: installation of %s failed, reason %d", path, (int)installer_get_error(installer));
+    installer_free(installer);
+    reply(session, is_installed ? "226 Installed" : "451 Installation failed");
+}
+
+/**
+ * @brief Tells whether a path is a file inside the install folder.
+ * @param server Server.
+ * @param path Resolved path.
+ * @return true for a file sent to be installed.
+ */
+static bool is_in_install_folder(const FtpServer *server, const char *path) {
+    char parent[FTP_PATH_LENGTH];
+    ftp_path_get_parent(path, parent, sizeof(parent));
+    return is_install_folder(server, parent);
+}
+
+/**
  * @brief STOR and APPE: writes a file sent by the client.
  * @param session Session.
  * @param argument Path of the file.
@@ -1379,6 +1555,11 @@ static void receive_file(FtpSession *session, const char *argument, bool is_appe
 
     char path[FTP_PATH_LENGTH];
     if (!resolve_argument(session, argument, path)) return;
+
+    if (is_in_install_folder(server, path)) {
+        receive_install(session, path, is_append || offset > 0);
+        return;
+    }
 
     char real_path[REAL_PATH_LENGTH];
     build_real_path(server, path, real_path);

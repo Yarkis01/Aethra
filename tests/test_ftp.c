@@ -24,9 +24,19 @@
 #define WAIT_MS 5000
 
 #define HELLO_TEXT "Hello from the microSD"
+/** Name of the install folder of the tests. */
+#define INSTALL_FOLDER "Install"
 /** Part size of the test of large files: the text sent is cut after it. */
 #define PART_SIZE 10
 #define UPLOAD_TEXT "Sent by the PC"
+
+/**
+ * @brief Stands in for the platform: the simulated installs write in the root of the tests.
+ * @return The root of the tests.
+ */
+const char *platform_get_sd_root(void) {
+    return ROOT;
+}
 
 /**
  * @brief Stands in for the platform: the tests write no file large enough to need parts.
@@ -369,6 +379,55 @@ static void test_part_size(void) {
     ftp_server_stop(server);
 }
 
+/**
+ * @brief Checks the install folder: shown at the root, it takes only NSP and XCI files, installs them instead of
+ * writing them, and refuses to resume.
+ */
+static void test_install_folder(void) {
+    prepare_root();
+    FtpConfig config = { .port = PORT, .install_storage = INSTALL_STORAGE_SD_CARD };
+    snprintf(config.root, sizeof(config.root), "%s", ROOT);
+    snprintf(config.install_folder, sizeof(config.install_folder), "%s", INSTALL_FOLDER);
+    FtpServer *server = ftp_server_start(&config);
+    CHECK(server != NULL);
+    if (server == NULL) return;
+
+    PlatformSocket control = connect_client();
+    char reply[REPLY_LENGTH];
+    CHECK_INT_EQ(send_command(control, "USER anonymous", reply), 230);
+
+    PlatformSocket data = open_passive(control);
+    platform_socket_send(control, "LIST\r\n", 6);
+    CHECK_INT_EQ(read_reply(control, reply), 150);
+    char listing[4096];
+    read_all(data, listing, sizeof(listing));
+    platform_socket_close(data);
+    CHECK_INT_EQ(read_reply(control, reply), 226);
+    CHECK(strstr(listing, INSTALL_FOLDER) != NULL);
+
+    CHECK_INT_EQ(send_command(control, "CWD " INSTALL_FOLDER, reply), 250);
+    CHECK_INT_EQ(send_command(control, "STOR notes.txt", reply), 553);
+    CHECK_INT_EQ(send_command(control, "REST 10", reply), 350);
+    CHECK_INT_EQ(send_command(control, "STOR game.nsp", reply), 550);
+
+    // Bytes that are no NSP: the installation fails, and nothing is written in the folder
+    data = open_passive(control);
+    platform_socket_send(control, "STOR game.nsp\r\n", 15);
+    CHECK_INT_EQ(read_reply(control, reply), 150);
+    platform_socket_send(data, UPLOAD_TEXT, strlen(UPLOAD_TEXT));
+    platform_socket_close(data);
+    CHECK_INT_EQ(read_reply(control, reply), 451);
+    platform_socket_close(control);
+
+    FtpStatus status;
+    ftp_server_get_status(server, &status);
+    CHECK_INT_EQ(status.activity_count, 1);
+    CHECK(status.activities[0].is_install);
+    CHECK_INT_EQ(status.activities[0].state, FTP_TRANSFER_FAILED);
+    CHECK_INT_EQ(status.activities[0].install_error, INSTALL_ERROR_PACKAGE);
+    ftp_server_stop(server);
+}
+
 int main(void) {
     test_resolve();
     test_name_and_parent();
@@ -377,6 +436,7 @@ int main(void) {
     test_session();
     test_login_and_read_only();
     test_part_size();
+    test_install_folder();
     platform_network_exit();
     return TEST_RESULT();
 }

@@ -11,19 +11,19 @@
 <p align="center"><sub>Use at your own risk: see the <a href="#disclaimer">disclaimer</a>.</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/homebrew.jpg" alt="The Homebrew tab: favorites and all the homebrews of the microSD" width="800">
+  <img src=".github/screenshots/homebrew.jpg" alt="The Homebrew tab: favorites and all the homebrews of the microSD" width="800">
 </p>
 
 Aethra brings together what a modded console is used for every day: launching homebrews, copying files from the PC, installing games and checking the system. Every feature sits on one of four tabs, works with the controller and the touch screen, and asks for no submenu to reach.
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/transfers.jpg" alt="The Transfers tab: MTP, FTP and UMS"></td>
-    <td><img src="docs/screenshots/mtp.jpg" alt="The MTP page, connected to the PC, with its activity"></td>
+    <td><img src=".github/screenshots/transfers.jpg" alt="The Transfers tab: MTP, FTP and UMS"></td>
+    <td><img src=".github/screenshots/mtp.jpg" alt="The MTP page, connected to the PC, with its activity"></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/forwarder.jpg" alt="Customizing a forwarder before adding it to the HOME menu"></td>
-    <td><img src="docs/screenshots/system.jpg" alt="The System tab: console, storage, network and performance"></td>
+    <td><img src=".github/screenshots/forwarder.jpg" alt="Customizing a forwarder before adding it to the HOME menu"></td>
+    <td><img src=".github/screenshots/system.jpg" alt="The System tab: console, storage, network and performance"></td>
   </tr>
 </table>
 
@@ -58,8 +58,8 @@ Aethra brings together what a modded console is used for every day: launching ho
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/settings-oled.jpg" alt="The Settings tab in the OLED theme"></td>
-    <td><img src="docs/screenshots/settings-light.jpg" alt="The Settings tab in the light theme"></td>
+    <td><img src=".github/screenshots/settings-oled.jpg" alt="The Settings tab in the OLED theme"></td>
+    <td><img src=".github/screenshots/settings-light.jpg" alt="The Settings tab in the light theme"></td>
   </tr>
 </table>
 

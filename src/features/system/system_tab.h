@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "app/tab_context.h"
+#include "features/system/hekate_boot_entries.h"
 #include "platform/platform.h"
 #include "platform/system_info.h"
 #include "ui/components/dialog.h"
@@ -65,6 +66,9 @@ typedef struct {
     float percent_column_width;
     Dialog power_dialog;
     bool is_hekate_available;
+    /** List of the boot entries of Hekate, opened from the power menu. */
+    Dialog hekate_dialog;
+    HekateBootEntries hekate_entries;
 
     TextTexture console_title;
     TextTexture model;

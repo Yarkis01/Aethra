@@ -10,8 +10,11 @@
 #include "ui/text_texture.h"
 #include "ui/theme.h"
 
-/** Most choices a dialog can list. */
-#define DIALOG_MAX_ITEMS 6
+/** Most choices a dialog can list; past a few, the list scrolls. */
+#define DIALOG_MAX_ITEMS 16
+
+/** Longest text of a choice written by the caller, terminator included. */
+#define DIALOG_ITEM_TEXT_LENGTH 64
 
 /** Value of an icon field that shows no icon. */
 #define DIALOG_NO_ICON ICON_COUNT
@@ -37,6 +40,9 @@ typedef struct {
     bool is_group_start;
     /** Marks a choice that destroys data: drawn in the danger color. */
     bool is_destructive;
+    /** Texts written by the caller, such as a name read from a file: used instead of title and subtitle when not empty. */
+    char custom_title[DIALOG_ITEM_TEXT_LENGTH];
+    char custom_subtitle[DIALOG_ITEM_TEXT_LENGTH];
 } DialogItem;
 
 /**
@@ -106,6 +112,10 @@ typedef struct {
     TextTexture cancel_label;
     /** Rectangle of the panel, computed when the texts are rendered. */
     SDL_FRect panel;
+    /** Height of the choices shown at once, less than their full height when the list scrolls. */
+    float list_height;
+    /** Distance the list is scrolled by, keeping the focused choice in view. */
+    float scroll;
 } Dialog;
 
 /**

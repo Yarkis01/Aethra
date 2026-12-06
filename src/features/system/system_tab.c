@@ -70,6 +70,8 @@
 #define PERFORMANCE_REFRESH_INTERVAL 1.0f
 
 #define DIALOG_WIDTH 480
+#define BOOTLOADER_FOLDER "bootloader"
+#define BOOTLOADER_PATH_LENGTH 512
 #define TEXT_LENGTH 64
 #define UNKNOWN_TEXT "—"
 
@@ -121,6 +123,11 @@ typedef enum {
     POWER_CHOICE_HEKATE,
     POWER_CHOICE_COUNT
 } PowerChoice;
+
+/** First choice of the Hekate list: its menu; the boot entries follow. */
+#define HEKATE_CHOICE_MENU 0
+
+_Static_assert(HEKATE_MAX_BOOT_ENTRIES + 1 <= DIALOG_MAX_ITEMS, "The Hekate list must hold its menu and every entry");
 
 /**
  * @brief Gets the rectangle of the console panel, on the left.
@@ -329,8 +336,9 @@ static void render_performance_texts(SystemTab *tab, Skin *skin) {
  * @brief Opens the power menu.
  * @param tab Tab.
  * @param context Shared resources and settings.
+ * @param focused_choice Choice focused first.
  */
-static void open_power_dialog(SystemTab *tab, TabContext *context) {
+static void open_power_dialog(SystemTab *tab, TabContext *context, PowerChoice focused_choice) {
     tab->is_hekate_available = platform_is_hekate_available();
 
     DialogContent content = {
@@ -362,21 +370,112 @@ static void open_power_dialog(SystemTab *tab, TabContext *context) {
         .is_enabled = tab->is_hekate_available,
     };
 
-    dialog_open(&tab->power_dialog, context->skin, &content, POWER_CHOICE_OFF);
+    dialog_open(&tab->power_dialog, context->skin, &content, focused_choice);
+}
+
+/**
+ * @brief Opens the list of Hekate: its menu, then its boot entries.
+ * @param tab Tab, with the entries read.
+ * @param context Shared resources and settings.
+ */
+static void open_hekate_dialog(SystemTab *tab, TabContext *context) {
+    DialogContent content = {
+        .title = STR_POWER_HEKATE,
+        .message = DIALOG_NO_TEXT,
+        .item_count = 1 + tab->hekate_entries.count,
+        .confirm_label = STR_HINT_RESTART,
+        .cancel_label = STR_HINT_BACK,
+        .width = DIALOG_WIDTH,
+    };
+    content.items[HEKATE_CHOICE_MENU] = (DialogItem){
+        .icon = ICON_REBOOT_HEKATE,
+        .title = STR_HEKATE_MENU,
+        .subtitle = STR_HEKATE_MENU_HINT,
+        .is_enabled = true,
+    };
+
+    // A Mariko keeps the number of the entry on 4 bits, so the entries past it cannot be started
+    bool is_mariko = platform_is_mariko();
+    for (int index = 0; index < tab->hekate_entries.count; index++) {
+        const HekateBootEntry *entry = &tab->hekate_entries.entries[index];
+        bool is_reachable = !is_mariko || entry->index <= HEKATE_MARIKO_MAX_INDEX;
+        bool is_first_of_list = index == 0 || entry->is_in_ini_folder != tab->hekate_entries.entries[index - 1].is_in_ini_folder;
+        DialogItem *item = &content.items[HEKATE_CHOICE_MENU + 1 + index];
+        *item = (DialogItem){
+            .icon = ICON_PLAY,
+            .title = DIALOG_NO_TEXT,
+            .subtitle = DIALOG_NO_TEXT,
+            .is_enabled = is_reachable,
+            .is_group_start = is_first_of_list,
+        };
+        snprintf(item->custom_title, sizeof(item->custom_title), "%s", entry->name);
+        const char *subtitle = is_reachable ? entry->file : i18n_get(STR_HEKATE_ENTRY_UNREACHABLE);
+        snprintf(item->custom_subtitle, sizeof(item->custom_subtitle), "%s", subtitle);
+    }
+
+    dialog_open(&tab->hekate_dialog, context->skin, &content, HEKATE_CHOICE_MENU);
+}
+
+/**
+ * @brief Restarts into the menu of Hekate, or straight into the chosen boot entry.
+ * @param tab Tab.
+ * @param result What the user did with the list.
+ * @param context Shared resources and settings.
+ * @return What the application must do next.
+ */
+static TabRequest handle_hekate_result(SystemTab *tab, TabContext *context, DialogResult result) {
+    if (result == DIALOG_RESULT_NONE) return TAB_REQUEST_NONE;
+
+    int choice = dialog_get_focused(&tab->hekate_dialog);
+    dialog_close(&tab->hekate_dialog);
+    if (result != DIALOG_RESULT_CONFIRMED) {
+        // B goes back to the power menu the list was opened from
+        open_power_dialog(tab, context, POWER_CHOICE_HEKATE);
+        return TAB_REQUEST_NONE;
+    }
+
+    bool is_done = false;
+    if (choice == HEKATE_CHOICE_MENU) {
+        LOG_INFO("Power: restart to Hekate");
+        is_done = platform_reboot_to_hekate();
+    } else {
+        const HekateBootEntry *entry = &tab->hekate_entries.entries[choice - HEKATE_CHOICE_MENU - 1];
+        LOG_INFO("Power: restart to the Hekate entry %s (%d of %s)", entry->name, entry->index, entry->file);
+        is_done = platform_reboot_to_hekate_entry(entry->index, entry->is_in_ini_folder);
+    }
+
+    if (!is_done) {
+        LOG_ERROR("Power: restart to Hekate failed");
+        sound_play(SOUND_EFFECT_ERROR);
+    }
+
+    return is_done ? TAB_REQUEST_QUIT : TAB_REQUEST_NONE;
 }
 
 /**
  * @brief Runs the chosen power action. On success the system closes Aethra, so the application quits.
  * @param tab Tab.
+ * @param context Shared resources and settings.
  * @param result What the user did with the power menu.
  * @return What the application must do next.
  */
-static TabRequest handle_power_result(SystemTab *tab, DialogResult result) {
+static TabRequest handle_power_result(SystemTab *tab, TabContext *context, DialogResult result) {
     if (result == DIALOG_RESULT_NONE) return TAB_REQUEST_NONE;
 
     PowerChoice choice = (PowerChoice)dialog_get_focused(&tab->power_dialog);
     dialog_close(&tab->power_dialog);
     if (result != DIALOG_RESULT_CONFIRMED) return TAB_REQUEST_NONE;
+
+    // With boot entries to offer, Hekate opens a list of its own; without, the console restarts to its menu
+    if (choice == POWER_CHOICE_HEKATE) {
+        char bootloader_folder[BOOTLOADER_PATH_LENGTH];
+        snprintf(bootloader_folder, sizeof(bootloader_folder), "%s/%s", platform_get_sd_root(), BOOTLOADER_FOLDER);
+        hekate_boot_entries_read(&tab->hekate_entries, bootloader_folder);
+        if (tab->hekate_entries.count > 0) {
+            open_hekate_dialog(tab, context);
+            return TAB_REQUEST_NONE;
+        }
+    }
 
     static const char *const CHOICE_NAMES[POWER_CHOICE_COUNT] = {
         [POWER_CHOICE_OFF] = "power off",
@@ -834,6 +933,7 @@ static void destroy_gauge(SystemGaugeTexts *gauge) {
 
 void system_tab_destroy(SystemTab *tab) {
     dialog_close(&tab->power_dialog);
+    dialog_close(&tab->hekate_dialog);
     text_texture_destroy(&tab->console_title);
     text_texture_destroy(&tab->model);
     text_texture_destroy(&tab->mmc_badge);
@@ -870,6 +970,7 @@ void system_tab_refresh_texts(SystemTab *tab, TabContext *context) {
     render_info_texts(tab, skin);
     render_performance_texts(tab, skin);
     dialog_refresh_texts(&tab->power_dialog, skin);
+    dialog_refresh_texts(&tab->hekate_dialog, skin);
 }
 
 void system_tab_set_controller(SystemTab *tab, const ControllerState *controller) {
@@ -895,21 +996,22 @@ void system_tab_update(SystemTab *tab, TabContext *context, float delta_time, bo
 }
 
 TabRequest system_tab_handle_actions(SystemTab *tab, TabContext *context, uint32_t actions) {
-    if (tab->power_dialog.is_open) return handle_power_result(tab, dialog_handle_actions(&tab->power_dialog, actions));
+    if (tab->hekate_dialog.is_open) return handle_hekate_result(tab, context, dialog_handle_actions(&tab->hekate_dialog, actions));
+    if (tab->power_dialog.is_open) return handle_power_result(tab, context, dialog_handle_actions(&tab->power_dialog, actions));
 
-    if (actions & (1u << ACTION_MENU)) open_power_dialog(tab, context);
+    if (actions & (1u << ACTION_MENU)) open_power_dialog(tab, context, POWER_CHOICE_OFF);
     return TAB_REQUEST_NONE;
 }
 
 TabRequest system_tab_handle_tap(SystemTab *tab, TabContext *context, float x, float y) {
-    (void)context;
-    if (!tab->power_dialog.is_open) return TAB_REQUEST_NONE;
+    if (tab->hekate_dialog.is_open) return handle_hekate_result(tab, context, dialog_handle_tap(&tab->hekate_dialog, x, y));
+    if (tab->power_dialog.is_open) return handle_power_result(tab, context, dialog_handle_tap(&tab->power_dialog, x, y));
 
-    return handle_power_result(tab, dialog_handle_tap(&tab->power_dialog, x, y));
+    return TAB_REQUEST_NONE;
 }
 
 bool system_tab_is_modal(const SystemTab *tab) {
-    return tab->power_dialog.is_open;
+    return tab->power_dialog.is_open || tab->hekate_dialog.is_open;
 }
 
 FooterLabels system_tab_get_footer_labels(const SystemTab *tab) {
@@ -926,4 +1028,5 @@ void system_tab_draw(const SystemTab *tab, TabContext *context) {
 
 void system_tab_draw_dialog(const SystemTab *tab, TabContext *context) {
     dialog_draw(&tab->power_dialog, context->skin, context->theme);
+    dialog_draw(&tab->hekate_dialog, context->skin, context->theme);
 }

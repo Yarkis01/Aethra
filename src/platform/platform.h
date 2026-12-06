@@ -257,6 +257,14 @@ bool platform_reboot_to_hekate(void);
 bool platform_reboot_to_ums(void);
 
 /**
+ * @brief Restarts the console into Hekate, which starts one of its boot entries at once.
+ * @param index Number of the entry in its list, from 1 (on Mariko, 15 at most).
+ * @param is_in_ini_folder true for an entry of the ini folder, false for one of hekate_ipl.ini.
+ * @return false if the request failed; on success the application is closed by the system.
+ */
+bool platform_reboot_to_hekate_entry(int index, bool is_in_ini_folder);
+
+/**
  * @brief Asks the homebrew loader to start a homebrew once Aethra has quit.
  * @param path Path of the .nro file.
  * @return true if the loader accepted it, false when Aethra was not started by a loader that can do it.

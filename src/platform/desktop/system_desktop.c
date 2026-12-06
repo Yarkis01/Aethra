@@ -82,6 +82,11 @@ bool platform_reboot_to_ums(void) {
     return true;
 }
 
+bool platform_reboot_to_hekate_entry(int index, bool is_in_ini_folder) {
+    LOG_INFO("Simulated reboot to Hekate entry %d of %s", index, is_in_ini_folder ? "the ini folder" : "hekate_ipl.ini");
+    return true;
+}
+
 bool platform_launch_homebrew(const char *path) {
     LOG_INFO("Simulated launch of %s", path);
     return true;

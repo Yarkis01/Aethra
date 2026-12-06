@@ -34,6 +34,7 @@ aethra_add_test(test_format
 )
 aethra_add_test(test_settings src/app/settings.c src/shared/ini.c src/shared/file_utils.c)
 aethra_add_test(test_sha256 src/shared/sha256.c)
+aethra_add_test(test_hekate_boot_entries src/features/system/hekate_boot_entries.c src/shared/file_utils.c)
 aethra_add_test(test_forwarder
     src/features/forwarder/forwarder_builder.c
     src/features/forwarder/nca.c

@@ -38,6 +38,7 @@ set(COMMON_SOURCES
     src/features/homebrew/icon_picker.c
     src/features/homebrew/homebrew_tab.c
     src/features/settings/settings_tab.c
+    src/features/system/hekate_boot_entries.c
     src/features/system/system_tab.c
     src/features/transfers/transfers_tab.c
     src/shared/audio/dsp_adpcm.c

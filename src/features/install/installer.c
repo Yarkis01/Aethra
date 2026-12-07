@@ -9,6 +9,7 @@
 #include <SDL.h>
 
 #include "features/install/content_meta.h"
+#include "features/install/ncz_reader.h"
 #include "shared/logger.h"
 #include "shared/sha256.h"
 
@@ -25,6 +26,7 @@
 #define NCA_EXTENSION ".nca"
 #define META_NCA_EXTENSION ".cnmt.nca"
 #define COMPRESSED_EXTENSION ".ncz"
+#define META_COMPRESSED_EXTENSION ".cnmt.ncz"
 #define TICKET_EXTENSION ".tik"
 #define CERTIFICATE_EXTENSION ".cert"
 #define HEX_ID_LENGTH (CONTENT_ID_SIZE * 2)
@@ -36,6 +38,8 @@
 typedef enum {
     FILE_KIND_SKIPPED,
     FILE_KIND_CONTENT,
+    /** NCZ of an NSZ or an XCZ: the NCA is rebuilt from it as it comes. */
+    FILE_KIND_COMPRESSED,
     FILE_KIND_TICKET,
     FILE_KIND_CERTIFICATE
 } FileKind;
@@ -71,6 +75,9 @@ struct Installer {
     Sha256Hasher hasher;
     uint64_t written;
     TicketFile *ticket;
+    /** Reader of the NCZ being read, and whether its NCA was created: its size is only known from its sections. */
+    NczReader *ncz;
+    bool is_content_created;
 
     InstalledContent contents[MAX_CONTENTS];
     int content_count;
@@ -82,9 +89,10 @@ struct Installer {
     unsigned int kinds;
     /** Version shown of the update recorded, empty when none. */
     char version[PLATFORM_TITLE_VERSION_LENGTH];
-    /** Time spent writing the contents and hashing them, in performance counter ticks, for the log. */
+    /** Time spent writing the contents, hashing them and decompressing them, in performance counter ticks, for the log. */
     Uint64 write_ticks;
     Uint64 hash_ticks;
+    Uint64 decompress_ticks;
 };
 
 /**
@@ -130,6 +138,41 @@ static bool read_content_id(const char *name, uint8_t *content_id) {
 }
 
 /**
+ * @brief Prepares the content an NCA or an NCZ gives, named after its content id.
+ * @param installer Installation.
+ * @param name Name of the file.
+ * @param is_meta true for the meta NCA of a title.
+ * @return false when the package holds too many contents or the name holds no content id.
+ */
+static bool prepare_content(Installer *installer, const char *name, bool is_meta) {
+    if (installer->content_count >= MAX_CONTENTS) return fail(installer, INSTALL_ERROR_PACKAGE);
+
+    InstalledContent *content = &installer->current;
+    memset(content, 0, sizeof(*content));
+    if (!read_content_id(name, content->content_id)) return fail(installer, INSTALL_ERROR_PACKAGE);
+
+    content->is_meta = is_meta;
+    sha256_init(&installer->hasher);
+    installer->written = 0;
+    installer->is_content_created = false;
+    return true;
+}
+
+/**
+ * @brief Creates the content being prepared, once its size is known.
+ * @param installer Installation.
+ * @param size Size of the NCA.
+ * @return false when it cannot be created.
+ */
+static bool create_content(Installer *installer, uint64_t size) {
+    installer->current.size = size;
+    if (!platform_install_content_create(installer->platform, installer->current.content_id, size)) return fail(installer, INSTALL_ERROR_WRITE);
+
+    installer->is_content_created = true;
+    return true;
+}
+
+/**
  * @brief Starts writing an NCA.
  * @param installer Installation.
  * @param name Name of the file.
@@ -137,20 +180,71 @@ static bool read_content_id(const char *name, uint8_t *content_id) {
  * @return false when it cannot be written.
  */
 static bool begin_content(Installer *installer, const char *name, uint64_t size) {
-    if (installer->content_count >= MAX_CONTENTS) return fail(installer, INSTALL_ERROR_PACKAGE);
+    if (!prepare_content(installer, name, has_extension(name, META_NCA_EXTENSION)) || !create_content(installer, size)) return false;
 
-    InstalledContent *content = &installer->current;
-    memset(content, 0, sizeof(*content));
-    if (!read_content_id(name, content->content_id)) return fail(installer, INSTALL_ERROR_PACKAGE);
-
-    content->size = size;
-    content->is_meta = has_extension(name, META_NCA_EXTENSION);
-    if (!platform_install_content_create(installer->platform, content->content_id, size)) return fail(installer, INSTALL_ERROR_WRITE);
-
-    sha256_init(&installer->hasher);
-    installer->written = 0;
     installer->kind = FILE_KIND_CONTENT;
     return true;
+}
+
+/**
+ * @brief Writes the next bytes of the content being created, and hashes them.
+ * @param installer Installation.
+ * @param data Bytes of the NCA.
+ * @param size Number of bytes.
+ * @return false when the write failed.
+ */
+static bool write_content(Installer *installer, const uint8_t *data, size_t size) {
+    Uint64 start = SDL_GetPerformanceCounter();
+    if (!platform_install_content_write(installer->platform, installer->written, data, size)) return fail(installer, INSTALL_ERROR_WRITE);
+
+    Uint64 written = SDL_GetPerformanceCounter();
+    sha256_update(&installer->hasher, data, size);
+    installer->write_ticks += written - start;
+    installer->hash_ticks += SDL_GetPerformanceCounter() - written;
+    installer->written += size;
+    return true;
+}
+
+/**
+ * @brief Receives the bytes of the NCA rebuilt from an NCZ: the content is created with the first ones, as the reader
+ * knows the size of the NCA by then.
+ * @param context Installer.
+ * @param data Bytes of the NCA.
+ * @param size Number of bytes.
+ * @return false when the content cannot be written.
+ */
+static bool write_rebuilt_content(void *context, const uint8_t *data, size_t size) {
+    Installer *installer = context;
+    if (!installer->is_content_created && !create_content(installer, ncz_reader_get_size(installer->ncz))) return false;
+
+    return write_content(installer, data, size);
+}
+
+/**
+ * @brief Starts rebuilding an NCA from an NCZ.
+ * @param installer Installation.
+ * @param name Name of the file.
+ * @return false when it cannot be read.
+ */
+static bool begin_compressed_content(Installer *installer, const char *name) {
+    if (!prepare_content(installer, name, has_extension(name, META_COMPRESSED_EXTENSION))) return false;
+
+    installer->ncz = ncz_reader_create(write_rebuilt_content, installer);
+    if (installer->ncz == NULL) return fail(installer, INSTALL_ERROR_COMPRESSED);
+
+    installer->kind = FILE_KIND_COMPRESSED;
+    return true;
+}
+
+/**
+ * @brief Drops the NCZ being read and the content rebuilt from it so far.
+ * @param installer Installation.
+ */
+static void drop_compressed_content(Installer *installer) {
+    ncz_reader_free(installer->ncz);
+    installer->ncz = NULL;
+    if (installer->is_content_created) platform_install_content_abort(installer->platform);
+    installer->is_content_created = false;
 }
 
 /**
@@ -190,7 +284,7 @@ static bool begin_ticket_file(Installer *installer, const char *name, uint64_t s
 static bool on_file_begin(void *context, const char *name, uint64_t size) {
     Installer *installer = context;
     installer->kind = FILE_KIND_SKIPPED;
-    if (has_extension(name, COMPRESSED_EXTENSION)) return fail(installer, INSTALL_ERROR_COMPRESSED);
+    if (has_extension(name, COMPRESSED_EXTENSION)) return begin_compressed_content(installer, name);
     if (has_extension(name, NCA_EXTENSION)) return begin_content(installer, name, size);
     if (has_extension(name, TICKET_EXTENSION)) return begin_ticket_file(installer, name, size, false);
     if (has_extension(name, CERTIFICATE_EXTENSION)) return begin_ticket_file(installer, name, size, true);
@@ -209,16 +303,20 @@ static bool on_file_begin(void *context, const char *name, uint64_t size) {
 static bool on_file_data(void *context, const uint8_t *data, size_t size) {
     Installer *installer = context;
     if (installer->kind == FILE_KIND_CONTENT) {
-        Uint64 start = SDL_GetPerformanceCounter();
-        if (!platform_install_content_write(installer->platform, installer->written, data, size)) return fail(installer, INSTALL_ERROR_WRITE);
-
-        Uint64 written = SDL_GetPerformanceCounter();
-        sha256_update(&installer->hasher, data, size);
-        installer->write_ticks += written - start;
-        installer->hash_ticks += SDL_GetPerformanceCounter() - written;
-        installer->written += size;
         installer->done += size;
-        return true;
+        return write_content(installer, data, size);
+    }
+
+    if (installer->kind == FILE_KIND_COMPRESSED) {
+        // The time of the writes and hashes the reader asks for is counted apart
+        Uint64 before = installer->write_ticks + installer->hash_ticks;
+        Uint64 start = SDL_GetPerformanceCounter();
+        bool is_read = ncz_reader_feed(installer->ncz, data, size);
+        Uint64 elapsed = SDL_GetPerformanceCounter() - start;
+        installer->decompress_ticks += elapsed - (installer->write_ticks + installer->hash_ticks - before);
+        installer->done += size;
+        // A write that failed keeps its own reason
+        return is_read || fail(installer, INSTALL_ERROR_COMPRESSED);
     }
 
     if (installer->kind == FILE_KIND_TICKET || installer->kind == FILE_KIND_CERTIFICATE) {
@@ -237,7 +335,17 @@ static bool on_file_data(void *context, const uint8_t *data, size_t size) {
  */
 static bool on_file_end(void *context) {
     Installer *installer = context;
-    if (installer->kind != FILE_KIND_CONTENT) return true;
+    if (installer->kind == FILE_KIND_COMPRESSED) {
+        bool is_complete = ncz_reader_is_complete(installer->ncz);
+        ncz_reader_free(installer->ncz);
+        installer->ncz = NULL;
+        if (!is_complete) {
+            drop_compressed_content(installer);
+            return fail(installer, INSTALL_ERROR_COMPRESSED);
+        }
+    } else if (installer->kind != FILE_KIND_CONTENT) {
+        return true;
+    }
 
     InstalledContent *content = &installer->current;
     sha256_final(&installer->hasher, content->hash);
@@ -382,6 +490,8 @@ static bool record_title(Installer *installer, const InstalledContent *meta_cont
  * @param installer Installation.
  */
 static void undo(Installer *installer) {
+    ncz_reader_free(installer->ncz);
+    installer->ncz = NULL;
     platform_install_content_abort(installer->platform);
     for (int index = 0; index < installer->content_count; index++) {
         platform_install_content_delete(installer->platform, installer->contents[index].content_id);
@@ -418,9 +528,10 @@ bool installer_finish(Installer *installer) {
     // Where the time went, to see what limits the speed
     double frequency = (double)SDL_GetPerformanceFrequency();
     LOG_INFO(
-        "Install: %.1f s writing the contents, %.1f s checking them",
+        "Install: %.1f s writing the contents, %.1f s checking them, %.1f s decompressing them",
         (double)installer->write_ticks / frequency,
-        (double)installer->hash_ticks / frequency
+        (double)installer->hash_ticks / frequency,
+        (double)installer->decompress_ticks / frequency
     );
 
     // The tickets first: a title recorded without its key could not start
@@ -457,7 +568,8 @@ void installer_get_progress(const Installer *installer, uint64_t *done, uint64_t
     *total = 0;
     const PackageReader *reader = &installer->reader;
     for (int index = 0; index < reader->file_count; index++) {
-        if (has_extension(reader->files[index].name, NCA_EXTENSION)) *total += reader->files[index].size;
+        const char *name = reader->files[index].name;
+        if (has_extension(name, NCA_EXTENSION) || has_extension(name, COMPRESSED_EXTENSION)) *total += reader->files[index].size;
     }
 }
 

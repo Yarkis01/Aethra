@@ -41,7 +41,7 @@ Aethra brings together what a modded console is used for every day: launching ho
 
 - **FTP** over Wi-Fi, with an optional user name and password and a read only mode. The root shows three folders:
   - `microSD`: the whole card; files past 4 GB are written as split files, as FAT32 requires.
-  - `Install (NSP, XCI)`: a game, update or DLC dropped here is installed as it arrives, to the microSD.
+  - `Install (NSP, XCI, XCZ, NSZ)`: a game, update or DLC dropped here is installed as it arrives, to the microSD.
   - `Album`: the screenshots and videos, one folder per game, read only.
 - **MTP** over USB: the console shows up in the file explorer of the PC with the same three drives. Games can be installed to the microSD or to the console memory.
 - **microSD as a USB drive**: restarts into Hekate and opens the card to the PC (UMS).
@@ -112,7 +112,7 @@ Aethra is written in C17 with SDL2, and built with CMake.
 
 ### Switch
 
-With [devkitPro](https://devkitpro.org/wiki/Getting_Started) and its `switch-dev`, `switch-sdl2`, `switch-sdl2_ttf` and `switch-sdl2_image` packages:
+With [devkitPro](https://devkitpro.org/wiki/Getting_Started) and its `switch-dev`, `switch-sdl2`, `switch-sdl2_ttf`, `switch-sdl2_image` and `switch-libzstd` packages:
 
 ```sh
 cmake -S . -B build-switch -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake -DCMAKE_BUILD_TYPE=Release
@@ -123,7 +123,7 @@ This gives `build-switch/aethra.nro`.
 
 ### Simulator
 
-The same code runs on a PC, where the features of the Switch are simulated. It needs SDL2, SDL2_ttf and SDL2_image:
+The same code runs on a PC, where the features of the Switch are simulated. It needs SDL2, SDL2_ttf, SDL2_image and zstd:
 
 ```sh
 cmake -S . -B build-pc
@@ -135,6 +135,7 @@ ctest --test-dir build-pc
 
 - [libnx](https://github.com/switchbrew/libnx) and [devkitPro](https://devkitpro.org), for the Switch.
 - [SDL](https://www.libsdl.org), for the display, the input and the sound.
+- [zstd](https://github.com/facebook/zstd), under the BSD license, to decompress NSZ and XCZ files.
 - The forwarders run a modified copy of [nx-hbloader](https://github.com/switchbrew/nx-hbloader), under the ISC license: see [loader/README.md](loader/README.md).
 
 ## License

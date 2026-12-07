@@ -38,7 +38,7 @@ typedef struct {
     /** Folder shown as the root of the drive, without the last "/". */
     char root[MTP_PATH_LENGTH];
     bool is_read_only;
-    /** Installs the NSP and XCI files it receives instead of keeping them; root is then unused. */
+    /** Installs the NSP, NSZ, XCI and XCZ files it receives instead of keeping them; root is then unused. */
     bool is_install;
     /** Where those files are installed. */
     InstallStorage install_storage;

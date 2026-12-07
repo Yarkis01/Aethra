@@ -23,6 +23,8 @@ endif()
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL REQUIRED sdl2 SDL2_ttf SDL2_image)
+# zstd decompresses the NCAs of NSZ and XCZ files: switch-libzstd on the Switch, libzstd on desktop
+pkg_check_modules(ZSTD REQUIRED libzstd)
 
 set(COMMON_SOURCES
     src/main.c
@@ -40,6 +42,7 @@ set(COMMON_SOURCES
     src/features/homebrew/homebrew_tab.c
     src/features/install/content_meta.c
     src/features/install/installer.c
+    src/features/install/ncz_reader.c
     src/features/install/package_reader.c
     src/features/settings/settings_tab.c
     src/features/system/hekate_boot_entries.c
@@ -84,6 +87,7 @@ set(COMMON_SOURCES
 
 if(NINTENDO_SWITCH)
     set(PLATFORM_SOURCES
+        src/platform/switch/aes128_ctr_switch.c
         src/platform/switch/album_switch.c
         src/platform/switch/forwarder_switch.c
         src/platform/switch/sha256_switch.c
@@ -98,7 +102,8 @@ else()
         src/platform/desktop/input_script.c
         src/platform/desktop/install_desktop.c
         src/platform/desktop/platform_desktop.c
-        # SHA-256 in C: the Switch uses the instructions of its processor instead, in sha256_switch.c
+        # SHA-256 and AES in C: the Switch uses the instructions of its processor instead
+        src/shared/aes128_ctr.c
         src/shared/sha256.c
         src/platform/desktop/system_desktop.c
         src/platform/desktop/usb_desktop.c
@@ -112,8 +117,8 @@ target_compile_definitions(aethra PRIVATE AETHRA_VERSION="${PROJECT_VERSION}")
 
 if(NINTENDO_SWITCH)
     # The Switch only has static libraries, their private dependencies must be linked too
-    target_compile_options(aethra PRIVATE ${SDL_STATIC_CFLAGS})
-    target_link_libraries(aethra PRIVATE ${SDL_STATIC_LDFLAGS})
+    target_compile_options(aethra PRIVATE ${SDL_STATIC_CFLAGS} ${ZSTD_STATIC_CFLAGS})
+    target_link_libraries(aethra PRIVATE ${ZSTD_STATIC_LDFLAGS} ${SDL_STATIC_LDFLAGS})
 
     # The loader of the forwarders is built first, then embedded in Aethra
     include(loader/loader.cmake)
@@ -137,9 +142,9 @@ if(NINTENDO_SWITCH)
         ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.jpg"
     )
 else()
-    target_compile_options(aethra PRIVATE ${SDL_CFLAGS})
+    target_compile_options(aethra PRIVATE ${SDL_CFLAGS} ${ZSTD_CFLAGS})
 
-    set(DESKTOP_LDFLAGS ${SDL_LDFLAGS})
+    set(DESKTOP_LDFLAGS ${SDL_LDFLAGS} ${ZSTD_LDFLAGS})
     # Keep the console in debug builds so that SDL_Log output stays visible
     if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         list(REMOVE_ITEM DESKTOP_LDFLAGS -mwindows)

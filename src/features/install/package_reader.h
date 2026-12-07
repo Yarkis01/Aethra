@@ -15,9 +15,9 @@
  * @brief Kind of package, told by the name of the file.
  */
 typedef enum {
-    /** NSP: a PFS0 holding the NCAs, the tickets and their certificates. */
+    /** NSP: a PFS0 holding the NCAs, the tickets and their certificates; NSZ is the same with compressed NCAs. */
     PACKAGE_FORMAT_NSP,
-    /** XCI: a game card image, whose secure partition holds the NCAs. */
+    /** XCI: a game card image, whose secure partition holds the NCAs; XCZ is the same with compressed NCAs. */
     PACKAGE_FORMAT_XCI
 } PackageFormat;
 

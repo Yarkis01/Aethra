@@ -24,7 +24,7 @@
 
 /** Folders of the root. Their names are part of the paths clients keep, so they stay the same in every language. */
 #define FTP_SD_FOLDER "microSD"
-#define FTP_INSTALL_FOLDER "Install (NSP, XCI)"
+#define FTP_INSTALL_FOLDER "Install (NSP, XCI, XCZ, NSZ)"
 #define FTP_ALBUM_FOLDER "Album"
 
 /** Standard port of FTP, the one clients use when the address gives none. */
@@ -44,7 +44,7 @@ typedef struct {
     char root[FTP_PATH_LENGTH];
     /** Size at which a file received becomes a concatenation file, as the microSD in FAT32 stops at 4 GB; 0 for none. */
     uint64_t file_part_size;
-    /** Shows the install folder at the root: its NSP and XCI files are installed as they come, instead of written. */
+    /** Shows the install folder at the root: its NSP, NSZ, XCI and XCZ files are installed as they come, instead of written. */
     bool is_install_shown;
     /** Where those files are installed. */
     InstallStorage install_storage;

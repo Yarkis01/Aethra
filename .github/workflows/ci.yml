@@ -27,6 +27,11 @@ jobs:
       - name: Install CMake
         run: command -v cmake || (apt-get update && apt-get install -y --no-install-recommends cmake)
 
+      # zstd decompresses the NCAs of NSZ and XCZ files. The devkitPro server refuses downloads from the CI, so the
+      # library of the image is used when it has one
+      - name: Check zstd
+        run: dkp-pacman -Q switch-libzstd || dkp-pacman -S --noconfirm --needed switch-libzstd
+
       - name: Configure
         run: >
           cmake -S . -B build-switch
@@ -50,10 +55,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install SDL2
+      - name: Install SDL2 and zstd
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev
+          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libzstd-dev
 
       - name: Configure
         run: cmake -S . -B build-pc -G Ninja -DAETHRA_WARNINGS_AS_ERRORS=ON

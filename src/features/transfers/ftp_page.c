@@ -342,7 +342,7 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     snprintf(config.password, sizeof(config.password), "%s", settings->ftp_password);
     snprintf(config.root, sizeof(config.root), "%s", platform_get_sd_root());
     config.file_part_size = platform_get_file_part_size();
-    // The NSP and XCI sent to the install folder are installed on the microSD
+    // The NSP, NSZ, XCI and XCZ sent to the install folder are installed on the microSD
     config.is_install_shown = true;
     config.install_storage = INSTALL_STORAGE_SD_CARD;
     config.is_album_shown = true;

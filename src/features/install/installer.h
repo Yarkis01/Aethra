@@ -15,7 +15,7 @@ typedef enum {
     INSTALL_ERROR_NONE,
     /** The file is no valid NSP or XCI, or it was cut. */
     INSTALL_ERROR_PACKAGE,
-    /** The package holds compressed NCAs (NSZ, XCZ), not handled yet. */
+    /** A compressed NCA of an NSZ or an XCZ cannot be read: damaged, or of a kind not known. */
     INSTALL_ERROR_COMPRESSED,
     /** A content could not be written: no room left, or the storage refused it. */
     INSTALL_ERROR_WRITE,
@@ -77,8 +77,8 @@ void installer_free(Installer *installer);
 /**
  * @brief Gets the progress of the installation.
  * @param installer Installation.
- * @param done Receives the bytes of contents written.
- * @param total Receives the bytes of contents to write, 0 until the header of the package is read.
+ * @param done Receives the bytes of contents read from the package, compressed ones included as they are.
+ * @param total Receives the bytes of contents the package holds, 0 until its header is read.
  */
 void installer_get_progress(const Installer *installer, uint64_t *done, uint64_t *total);
 

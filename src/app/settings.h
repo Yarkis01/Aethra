@@ -92,7 +92,7 @@ typedef struct {
     char ftp_password[SETTINGS_FTP_TEXT_LENGTH];
     /** The PC can copy files from the microSD, but cannot change anything. */
     bool is_ftp_read_only;
-    /** MTP shows a drive whose NSP and XCI files are installed as they come. */
+    /** MTP shows a drive whose NSP, NSZ, XCI and XCZ files are installed as they come. */
     bool is_mtp_install_enabled;
     SettingsInstallTarget mtp_install_target;
 } Settings;

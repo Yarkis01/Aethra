@@ -1591,7 +1591,7 @@ static void set_install_state(FtpServer *server, uint32_t id, const Installer *i
 }
 
 /**
- * @brief Installs an NSP or an XCI sent to the install folder, as its bytes come: nothing is written on the microSD.
+ * @brief Installs an NSP, NSZ, XCI or XCZ sent to the install folder, as its bytes come: nothing is written on the microSD.
  * @param session Session.
  * @param path Path of the file, inside the install folder.
  * @param is_resumed true for APPE or after REST: an installation cannot be resumed.
@@ -1605,7 +1605,7 @@ static void receive_install(FtpSession *session, const char *path, bool is_resum
     }
 
     if (!package_get_format(path, &format)) {
-        reply(session, "553 Only NSP and XCI files can be installed");
+        reply(session, "553 Only NSP, NSZ, XCI and XCZ files can be installed");
         return;
     }
 

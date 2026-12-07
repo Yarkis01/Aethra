@@ -49,7 +49,7 @@
 #define UNKNOWN_TEXT "—"
 #define SD_CARD_NAME "microSD"
 /** Packages the install drive of MTP takes. */
-#define INSTALLED_FORMATS "NSP, XCI"
+#define INSTALLED_FORMATS "NSP, XCI, XCZ, NSZ"
 #define TEXT_LENGTH 128
 
 /** How often the network is read again while the tab is shown, in seconds: the console may join another one. */

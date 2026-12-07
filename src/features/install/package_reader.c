@@ -343,8 +343,9 @@ bool package_get_format(const char *name, PackageFormat *format) {
     const char *extension = strrchr(name, '.');
     if (extension == NULL) return false;
 
-    if (strcasecmp(extension, ".nsp") == 0) *format = PACKAGE_FORMAT_NSP;
-    else if (strcasecmp(extension, ".xci") == 0) *format = PACKAGE_FORMAT_XCI;
+    // NSZ and XCZ are the same packages, holding NCZs: compressed NCAs
+    if (strcasecmp(extension, ".nsp") == 0 || strcasecmp(extension, ".nsz") == 0) *format = PACKAGE_FORMAT_NSP;
+    else if (strcasecmp(extension, ".xci") == 0 || strcasecmp(extension, ".xcz") == 0) *format = PACKAGE_FORMAT_XCI;
     else return false;
 
     return true;

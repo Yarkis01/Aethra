@@ -90,7 +90,7 @@ MtpServer *mtp_server_start(const MtpConfig *config) {
     MtpServer *server = calloc(1, sizeof(MtpServer));
     if (server == NULL) return NULL;
 
-    // The microSD, a drive whose NSP and XCI files are installed as they come, and the album, as asked
+    // The microSD, a drive whose NSP, NSZ, XCI and XCZ files are installed as they come, and the album, as asked
     MtpStorage storages[MTP_MAX_STORAGES];
     int storage_count = 0;
     storages[storage_count] = (MtpStorage){ .id = SD_STORAGE_ID, .name = SD_STORAGE_NAME };

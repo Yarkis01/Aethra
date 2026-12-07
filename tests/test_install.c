@@ -2,8 +2,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <zstd.h>
+
 #include "features/install/content_meta.h"
 #include "features/install/installer.h"
+#include "features/install/ncz_reader.h"
 #include "features/install/package_reader.h"
 #include "shared/sha256.h"
 #include "test.h"
@@ -435,10 +438,77 @@ static void test_installer(void) {
     free(package);
 }
 
+/** Size of the made-up program NCA of the NSZ test: its header, then one section. */
+#define COMPRESSED_NCA_SIZE (NCZ_HEADER_SIZE + 0x2000)
+
+/**
+ * @brief Builds an NSZ of a test title: its program stored as an NCZ, solid, with one section left in clear.
+ * @param out Buffer of PACKAGE_CAPACITY bytes.
+ * @param is_damaged true to damage the compressed stream.
+ * @return Size of the NSZ.
+ */
+static size_t build_test_nsz(uint8_t *out, bool is_damaged) {
+    static uint8_t program[COMPRESSED_NCA_SIZE];
+    for (size_t index = 0; index < sizeof(program); index++) program[index] = (uint8_t)(index % 251);
+
+    const uint8_t *contents[] = { program };
+    const size_t sizes[] = { sizeof(program) };
+    const uint8_t types[] = { CONTENT_TYPE_PROGRAM };
+    static uint8_t cnmt[CNMT_CAPACITY];
+    size_t cnmt_size = build_cnmt(cnmt, CONTENT_META_APPLICATION, contents, sizes, types, 1);
+
+    // The header as it is, one section in clear covering the rest, then the rest compressed
+    static uint8_t ncz[PACKAGE_CAPACITY / 2];
+    memcpy(ncz, program, NCZ_HEADER_SIZE);
+    size_t used = NCZ_HEADER_SIZE;
+    memcpy(ncz + used, "NCZSECTN", 8);
+    put_le(ncz + used + 8, 1, 8);
+    used += 16;
+    memset(ncz + used, 0, 0x40);
+    put_le(ncz + used, NCZ_HEADER_SIZE, 8);
+    put_le(ncz + used + 8, COMPRESSED_NCA_SIZE - NCZ_HEADER_SIZE, 8);
+    put_le(ncz + used + 16, 1, 8);
+    used += 0x40;
+    size_t compressed = ZSTD_compress(ncz + used, sizeof(ncz) - used, program + NCZ_HEADER_SIZE, COMPRESSED_NCA_SIZE - NCZ_HEADER_SIZE, 3);
+    if (is_damaged) ncz[used + compressed / 2] ^= 0x5A;
+    used += compressed;
+
+    static char program_name[64];
+    static char meta_name[64];
+    name_nca(program, sizeof(program), ".ncz", program_name);
+    name_nca(cnmt, cnmt_size, ".cnmt.nca", meta_name);
+    TestFile files[] = {
+        { meta_name, cnmt, cnmt_size },
+        { program_name, ncz, used },
+        { "0100000000001000000000000000000a.tik", TICKET_DATA, sizeof(TICKET_DATA) },
+        { "0100000000001000000000000000000a.cert", TICKET_DATA, sizeof(TICKET_DATA) },
+    };
+    return build_partition(out, false, files, 4, 0);
+}
+
+/**
+ * @brief Checks the installation of an NSZ: the NCA is rebuilt from its NCZ and checked like any other, and a
+ * damaged one is refused.
+ */
+static void test_compressed_installer(void) {
+    uint8_t *package = calloc(1, PACKAGE_CAPACITY);
+    InstallError error = INSTALL_ERROR_NONE;
+
+    size_t size = build_test_nsz(package, false);
+    CHECK(install_package(package, size, &error));
+    CHECK_INT_EQ(error, INSTALL_ERROR_NONE);
+
+    size = build_test_nsz(package, true);
+    CHECK(!install_package(package, size, &error));
+    CHECK(error == INSTALL_ERROR_COMPRESSED || error == INSTALL_ERROR_CORRUPT);
+    free(package);
+}
+
 int main(void) {
     test_read_nsp();
     test_read_xci();
     test_content_meta();
     test_installer();
+    test_compressed_installer();
     return TEST_RESULT();
 }

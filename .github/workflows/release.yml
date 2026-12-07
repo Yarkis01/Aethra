@@ -39,6 +39,10 @@ jobs:
       - name: Install CMake
         run: command -v cmake || (apt-get update && apt-get install -y --no-install-recommends cmake)
 
+      # zstd decompresses the NCAs of NSZ and XCZ files
+      - name: Install zstd
+        run: dkp-pacman -Sy --noconfirm --needed switch-libzstd
+
       - name: Configure
         run: >
           cmake -S . -B build-switch

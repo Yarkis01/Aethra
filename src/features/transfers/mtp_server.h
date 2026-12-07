@@ -11,7 +11,7 @@
 typedef struct {
     /** Folder shown as the microSD drive. */
     char sd_root[MTP_PATH_LENGTH];
-    /** Shows a drive whose NSP and XCI files are installed as they come. */
+    /** Shows a drive whose NSP, NSZ, XCI and XCZ files are installed as they come. */
     bool is_install_enabled;
     /** Where those files are installed. */
     InstallStorage install_storage;

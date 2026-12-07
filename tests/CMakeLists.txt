@@ -2,7 +2,7 @@
 # Each test is a program that returns 0 when all its checks pass; run them with ctest.
 
 # The tests only use SDL for the log: keep their own main() and their console on Windows
-set(TEST_LDFLAGS ${SDL_LDFLAGS})
+set(TEST_LDFLAGS ${SDL_LDFLAGS} ${ZSTD_LDFLAGS})
 list(REMOVE_ITEM TEST_LDFLAGS -mwindows)
 
 # Adds a test program made of tests/<name>.c and the given sources of the application.
@@ -10,7 +10,7 @@ function(aethra_add_test name)
     list(TRANSFORM ARGN PREPEND "${PROJECT_SOURCE_DIR}/")
     add_executable(${name} ${name}.c ${ARGN})
     target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/src")
-    target_compile_options(${name} PRIVATE ${AETHRA_WARNING_FLAGS} ${SDL_CFLAGS})
+    target_compile_options(${name} PRIVATE ${AETHRA_WARNING_FLAGS} ${SDL_CFLAGS} ${ZSTD_CFLAGS})
     target_compile_definitions(${name} PRIVATE
         SDL_MAIN_HANDLED
         TEST_DATA_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data"
@@ -36,6 +36,8 @@ aethra_add_test(test_format
 )
 aethra_add_test(test_settings src/app/settings.c src/shared/ini.c src/shared/file_utils.c)
 aethra_add_test(test_sha256 src/shared/sha256.c)
+aethra_add_test(test_aes128_ctr src/shared/aes128_ctr.c)
+aethra_add_test(test_ncz src/features/install/ncz_reader.c src/shared/aes128_ctr.c)
 aethra_add_test(test_hekate_boot_entries src/features/system/hekate_boot_entries.c src/shared/file_utils.c)
 aethra_add_test(test_forwarder
     src/features/forwarder/forwarder_builder.c
@@ -49,6 +51,7 @@ aethra_add_test(test_forwarder
 aethra_add_test(test_ftp
     src/features/install/content_meta.c
     src/features/install/installer.c
+    src/features/install/ncz_reader.c
     src/features/install/package_reader.c
     src/features/transfers/album_index.c
     src/features/transfers/file_reader.c
@@ -58,19 +61,23 @@ aethra_add_test(test_ftp
     src/platform/desktop/install_desktop.c
     src/platform/network.c
     src/shared/file_utils.c
+    src/shared/aes128_ctr.c
     src/shared/sha256.c
 )
 aethra_add_test(test_install
     src/features/install/content_meta.c
     src/features/install/installer.c
+    src/features/install/ncz_reader.c
     src/features/install/package_reader.c
     src/platform/desktop/install_desktop.c
     src/shared/file_utils.c
+    src/shared/aes128_ctr.c
     src/shared/sha256.c
 )
 aethra_add_test(test_mtp
     src/features/install/content_meta.c
     src/features/install/installer.c
+    src/features/install/ncz_reader.c
     src/features/install/package_reader.c
     src/features/transfers/album_index.c
     src/features/transfers/file_reader.c
@@ -79,6 +86,7 @@ aethra_add_test(test_mtp
     src/platform/desktop/install_desktop.c
     src/shared/byte_buffer.c
     src/shared/file_utils.c
+    src/shared/aes128_ctr.c
     src/shared/sha256.c
 )
 aethra_add_test(test_file_reader src/features/transfers/file_reader.c)

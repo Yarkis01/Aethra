@@ -27,9 +27,10 @@ jobs:
       - name: Install CMake
         run: command -v cmake || (apt-get update && apt-get install -y --no-install-recommends cmake)
 
-      # zstd decompresses the NCAs of NSZ and XCZ files
-      - name: Install zstd
-        run: dkp-pacman -Sy --noconfirm --needed switch-libzstd
+      # zstd decompresses the NCAs of NSZ and XCZ files. The devkitPro server refuses downloads from the CI, so the
+      # library of the image is used when it has one
+      - name: Check zstd
+        run: dkp-pacman -Q switch-libzstd || dkp-pacman -S --noconfirm --needed switch-libzstd
 
       - name: Configure
         run: >

@@ -68,3 +68,32 @@ jobs:
 
       - name: Unit tests
         run: ctest --test-dir build-pc --output-on-failure
+
+  # The same tests with AddressSanitizer and UndefinedBehaviorSanitizer: an overflow, a use after free, a leak or an
+  # undefined behavior fails the run instead of going unseen
+  sanitizers:
+    name: Unit tests with sanitizers
+    runs-on: ubuntu-latest
+    env:
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install SDL2 and zstd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libzstd-dev
+
+      - name: Configure
+        run: >
+          cmake -S . -B build-sanitizers -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
+
+      - name: Build
+        run: cmake --build build-sanitizers
+
+      - name: Unit tests
+        run: ctest --test-dir build-sanitizers --output-on-failure

@@ -2,6 +2,7 @@
 
 /** Fixed-point precision of the coefficients. */
 #define COEFFICIENT_SHIFT 11
+#define COEFFICIENT_ONE (1 << COEFFICIENT_SHIFT)
 #define ROUNDING (1 << (COEFFICIENT_SHIFT - 1))
 
 /**
@@ -38,7 +39,8 @@ void dsp_adpcm_decode(DspAdpcmChannel *channel, const uint8_t *data, int16_t *sa
             if (nibble >= 8) nibble -= 16;
 
             int32_t prediction = coefficient1 * channel->history1 + coefficient2 * channel->history2;
-            int16_t sample = clamp_sample((((nibble * scale) << COEFFICIENT_SHIFT) + ROUNDING + prediction) >> COEFFICIENT_SHIFT);
+            // Multiplied rather than shifted: shifting a negative value to the left is undefined in C
+            int16_t sample = clamp_sample((nibble * scale * COEFFICIENT_ONE + ROUNDING + prediction) >> COEFFICIENT_SHIFT);
 
             channel->history2 = channel->history1;
             channel->history1 = sample;

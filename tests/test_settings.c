@@ -78,7 +78,7 @@ static void test_save_and_load(void) {
     snprintf(saved.ftp_password, sizeof(saved.ftp_password), "p=ss word");
     saved.is_ftp_read_only = true;
     saved.is_mtp_install_enabled = false;
-    saved.mtp_install_target = SETTINGS_INSTALL_CONSOLE;
+    saved.install_target = SETTINGS_INSTALL_CONSOLE;
     settings_toggle_favorite(&saved, "sdmc:/switch/first.nro");
     settings_toggle_favorite(&saved, "sdmc:/switch/second folder/second.nro");
     CHECK(settings_save(&saved));
@@ -280,6 +280,19 @@ static void test_load_invalid_ftp_port(void) {
     CHECK(settings.is_ftp_read_only);
 }
 
+/**
+ * @brief Checks that the install target written by version 0.2.0, in the [mtp] section, is still read.
+ */
+static void test_load_old_install_target(void) {
+    remove_files();
+    write_file(SETTINGS_PATH, "[mtp]\ninstall = true\ninstall_target = console\n");
+
+    Settings settings;
+    settings_set_defaults(&settings);
+    CHECK(settings_load(&settings));
+    CHECK_INT_EQ(settings.install_target, SETTINGS_INSTALL_CONSOLE);
+}
+
 int main(void) {
     test_load_without_file();
     test_save_and_load();
@@ -292,6 +305,7 @@ int main(void) {
     test_hidden_limit();
     test_reset_keeps_homebrews();
     test_load_invalid_ftp_port();
+    test_load_old_install_target();
     remove_files();
     return TEST_RESULT();
 }

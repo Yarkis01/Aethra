@@ -58,7 +58,7 @@ typedef enum {
 } AppTab;
 
 /**
- * @brief Where the games sent to the install drive of MTP go.
+ * @brief Where the games sent to the install folder of FTP or the install drive of MTP go.
  */
 typedef enum {
     SETTINGS_INSTALL_SD_CARD,
@@ -94,7 +94,8 @@ typedef struct {
     bool is_ftp_read_only;
     /** MTP shows a drive whose NSP, NSZ, XCI and XCZ files are installed as they come. */
     bool is_mtp_install_enabled;
-    SettingsInstallTarget mtp_install_target;
+    /** Shared by FTP and MTP. */
+    SettingsInstallTarget install_target;
 } Settings;
 
 /**

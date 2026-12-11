@@ -46,6 +46,8 @@ typedef struct {
     char network_name[SYSTEM_INFO_TEXT_LENGTH];
     char user[FTP_CREDENTIAL_LENGTH];
     bool is_read_only;
+    /** Where the games sent to the install folder go. */
+    InstallStorage install_storage;
 
     FtpStatus status;
     /** Speed of each transfer of the status, in bytes per second, at the same index. */

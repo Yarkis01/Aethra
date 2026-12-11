@@ -36,7 +36,7 @@
 #define SEPARATOR_THICKNESS 1
 
 /** Tallest the list of choices gets before it scrolls; arrows beside the hints then tell what is hidden. */
-#define MAX_LIST_HEIGHT 330
+#define MAX_LIST_HEIGHT 360
 #define SCROLL_ARROW_SIZE 22
 #define SCROLL_ARROW_GAP 4
 

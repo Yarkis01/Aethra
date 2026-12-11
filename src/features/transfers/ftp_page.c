@@ -190,12 +190,14 @@ static void format_state(const FtpActivity *activity, char *out, size_t length) 
 }
 
 /**
- * @brief Writes the detail of an installation: how much is installed, or why it failed.
+ * @brief Writes the detail of an installation: how much is installed, where, or why it failed.
  * @param activity Transfer of the installation.
+ * @param speed Its speed, in bytes per second.
+ * @param storage Where the game goes.
  * @param out Buffer.
  * @param length Size of the buffer.
  */
-static void format_install_detail(const FtpActivity *activity, double speed, char *out, size_t length) {
+static void format_install_detail(const FtpActivity *activity, double speed, InstallStorage storage, char *out, size_t length) {
     if (activity->state == FTP_TRANSFER_FAILED) {
         snprintf(out, length, "%s", i18n_get(install_get_error_text(activity->install_error)));
         return;
@@ -208,7 +210,8 @@ static void format_install_detail(const FtpActivity *activity, double speed, cha
 
     char shown[96];
     transfer_speed_format(amount, is_done ? 0.0 : speed, shown, sizeof(shown));
-    snprintf(out, length, i18n_get(is_done ? STR_FTP_INSTALLED_FORMAT : STR_FTP_INSTALLING_FORMAT), shown);
+    StringId installed = storage == INSTALL_STORAGE_NAND ? STR_FTP_INSTALLED_CONSOLE_FORMAT : STR_FTP_INSTALLED_SD_FORMAT;
+    snprintf(out, length, i18n_get(is_done ? installed : STR_FTP_INSTALLING_FORMAT), shown);
 }
 
 /**
@@ -216,12 +219,13 @@ static void format_install_detail(const FtpActivity *activity, double speed, cha
  * speed: a file received shows no bar, as its size is unknown, so the speed tells that it moves.
  * @param activity Transfer.
  * @param speed Its speed, in bytes per second.
+ * @param storage Where the games sent to the install folder go.
  * @param out Buffer.
  * @param length Size of the buffer.
  */
-static void format_detail(const FtpActivity *activity, double speed, char *out, size_t length) {
+static void format_detail(const FtpActivity *activity, double speed, InstallStorage storage, char *out, size_t length) {
     if (activity->is_install) {
-        format_install_detail(activity, speed, out, length);
+        format_install_detail(activity, speed, storage, out, length);
         return;
     }
 
@@ -283,7 +287,7 @@ static void render_status_texts(FtpPage *page, Skin *skin) {
         const char *name = activity->title[0] != '\0' ? activity->title : activity->name;
         text_texture_set_fitted(&row->name, renderer, skin_get_font(skin, ROW_NAME_FONT_SIZE, true), name, name_width);
 
-        format_detail(activity, page->speeds[index], text, sizeof(text));
+        format_detail(activity, page->speeds[index], page->install_storage, text, sizeof(text));
         text_texture_set_fitted(&row->detail, renderer, skin_get_font(skin, ROW_DETAIL_FONT_SIZE, false), text, ROW_TEXT_WIDTH);
     }
 
@@ -342,9 +346,9 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     snprintf(config.password, sizeof(config.password), "%s", settings->ftp_password);
     snprintf(config.root, sizeof(config.root), "%s", platform_get_sd_root());
     config.file_part_size = platform_get_file_part_size();
-    // The NSP, NSZ, XCI and XCZ sent to the install folder are installed on the microSD
+    // The NSP, NSZ, XCI and XCZ sent to the install folder go where MTP installs them too
     config.is_install_shown = true;
-    config.install_storage = INSTALL_STORAGE_SD_CARD;
+    config.install_storage = settings->install_target == SETTINGS_INSTALL_CONSOLE ? INSTALL_STORAGE_NAND : INSTALL_STORAGE_SD_CARD;
     config.is_album_shown = true;
 
     if (!platform_network_init()) return false;
@@ -368,6 +372,7 @@ bool ftp_page_open(FtpPage *page, TabContext *context, const SystemInfo *network
     snprintf(page->network_name, sizeof(page->network_name), "%s", network->network_name);
     snprintf(page->user, sizeof(page->user), "%s", settings->ftp_user);
     page->is_read_only = settings->is_ftp_read_only;
+    page->install_storage = config.install_storage;
     ftp_server_get_status(page->server, &page->status);
     ftp_page_refresh_texts(page, context);
     return true;

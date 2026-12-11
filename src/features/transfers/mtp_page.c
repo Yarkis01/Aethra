@@ -372,7 +372,7 @@ bool mtp_page_open(MtpPage *page, TabContext *context) {
     *page = (MtpPage){ 0 };
     const Settings *settings = context->settings;
     MtpConfig config = { .is_install_enabled = settings->is_mtp_install_enabled, .is_album_shown = true };
-    config.install_storage = settings->mtp_install_target == SETTINGS_INSTALL_CONSOLE ? INSTALL_STORAGE_NAND : INSTALL_STORAGE_SD_CARD;
+    config.install_storage = settings->install_target == SETTINGS_INSTALL_CONSOLE ? INSTALL_STORAGE_NAND : INSTALL_STORAGE_SD_CARD;
     snprintf(config.sd_root, sizeof(config.sd_root), "%s", platform_get_sd_root());
 
     page->server = mtp_server_start(&config);

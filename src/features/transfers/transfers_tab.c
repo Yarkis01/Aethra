@@ -109,6 +109,7 @@ typedef enum {
     FTP_OPTION_USER,
     FTP_OPTION_PASSWORD,
     FTP_OPTION_READ_ONLY,
+    FTP_OPTION_TARGET,
     FTP_OPTION_COUNT
 } FtpOption;
 
@@ -280,6 +281,34 @@ static void start_mtp(TransfersTab *tab, TabContext *context) {
 }
 
 /**
+ * @brief Fills the choice of where the games are installed, the same in the FTP and MTP options.
+ * @param item Choice to fill.
+ * @param settings Settings holding the place.
+ * @param is_enabled false when this server installs nothing.
+ */
+static void set_target_item(DialogItem *item, const Settings *settings, bool is_enabled) {
+    *item = (DialogItem){
+        .icon = DIALOG_NO_ICON,
+        .title = STR_MTP_OPTION_TARGET,
+        .subtitle = DIALOG_NO_TEXT,
+        .is_enabled = is_enabled,
+        .control = DIALOG_CONTROL_CHOICE,
+    };
+    StringId target = settings->install_target == SETTINGS_INSTALL_CONSOLE ? STR_MTP_TARGET_CONSOLE : STR_MTP_TARGET_SD;
+    snprintf(item->value, sizeof(item->value), "%s", i18n_get(target));
+}
+
+/**
+ * @brief Moves the installations to the other place: there are two only.
+ * @param settings Settings to change.
+ */
+static void switch_install_target(Settings *settings) {
+    bool is_console = settings->install_target == SETTINGS_INSTALL_CONSOLE;
+    settings->install_target = is_console ? SETTINGS_INSTALL_SD_CARD : SETTINGS_INSTALL_CONSOLE;
+    sound_play(SOUND_EFFECT_CONFIRM);
+}
+
+/**
  * @brief Opens the options of the MTP server.
  * @param tab Tab.
  * @param context Shared resources and settings.
@@ -306,15 +335,7 @@ static void open_mtp_options(TransfersTab *tab, TabContext *context, MtpOption f
     };
 
     // Where the games go only matters while they are installed
-    content.items[MTP_OPTION_TARGET] = (DialogItem){
-        .icon = DIALOG_NO_ICON,
-        .title = STR_MTP_OPTION_TARGET,
-        .subtitle = DIALOG_NO_TEXT,
-        .is_enabled = settings->is_mtp_install_enabled,
-        .control = DIALOG_CONTROL_CHOICE,
-    };
-    StringId target = settings->mtp_install_target == SETTINGS_INSTALL_CONSOLE ? STR_MTP_TARGET_CONSOLE : STR_MTP_TARGET_SD;
-    snprintf(content.items[MTP_OPTION_TARGET].value, sizeof(content.items[MTP_OPTION_TARGET].value), "%s", i18n_get(target));
+    set_target_item(&content.items[MTP_OPTION_TARGET], settings, settings->is_mtp_install_enabled);
 
     dialog_open(&tab->mtp_options_dialog, context->skin, &content, focused_option);
 }
@@ -337,10 +358,7 @@ static void handle_mtp_options_result(TransfersTab *tab, TabContext *context, Di
         settings->is_mtp_install_enabled = !settings->is_mtp_install_enabled;
         sound_play(settings->is_mtp_install_enabled ? SOUND_EFFECT_TOGGLE_ON : SOUND_EFFECT_TOGGLE_OFF);
     } else {
-        // Two places only: A goes to the other one
-        bool is_console = settings->mtp_install_target == SETTINGS_INSTALL_CONSOLE;
-        settings->mtp_install_target = is_console ? SETTINGS_INSTALL_SD_CARD : SETTINGS_INSTALL_CONSOLE;
-        sound_play(SOUND_EFFECT_CONFIRM);
+        switch_install_target(settings);
     }
 
     render_mtp_card_texts(tab, context);
@@ -407,6 +425,9 @@ static void open_ftp_options(TransfersTab *tab, TabContext *context, FtpOption f
         .is_on = settings->is_ftp_read_only,
     };
 
+    // A server in read only refuses the files, so it installs none
+    set_target_item(&content.items[FTP_OPTION_TARGET], settings, !settings->is_ftp_read_only);
+
     dialog_open(&tab->ftp_options_dialog, context->skin, &content, focused_option);
 }
 
@@ -472,6 +493,7 @@ static void handle_ftp_options_result(TransfersTab *tab, TabContext *context, Di
     case FTP_OPTION_PORT: edit_ftp_port(settings); break;
     case FTP_OPTION_USER: edit_ftp_text(STR_FTP_USER_GUIDE, settings->ftp_user); break;
     case FTP_OPTION_PASSWORD: edit_ftp_text(STR_FTP_PASSWORD_GUIDE, settings->ftp_password); break;
+    case FTP_OPTION_TARGET: switch_install_target(settings); break;
     default:
         settings->is_ftp_read_only = !settings->is_ftp_read_only;
         sound_play(settings->is_ftp_read_only ? SOUND_EFFECT_TOGGLE_ON : SOUND_EFFECT_TOGGLE_OFF);

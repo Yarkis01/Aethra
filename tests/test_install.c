@@ -1,3 +1,4 @@
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,11 +9,15 @@
 #include "features/install/installer.h"
 #include "features/install/ncz_reader.h"
 #include "features/install/package_reader.h"
+#include "platform/desktop/install_desktop.h"
 #include "shared/sha256.h"
 #include "test.h"
 
 /** Simulated microSD of the tests, inside the folder they run in. */
 #define SD_ROOT "test_install_sd"
+
+/** Folder where the simulated install writes the contents. */
+#define CONTENT_FOLDER SD_ROOT "/aethra_install"
 
 #define MAX_TEST_FILES 8
 #define MAX_TEST_DATA 4096
@@ -358,9 +363,10 @@ static void name_nca(const uint8_t *data, size_t size, const char *extension, ch
  * @param out Buffer of PACKAGE_CAPACITY bytes.
  * @param program Bytes put in the package as the program.
  * @param listed_program Bytes the .cnmt lists for the program.
+ * @param has_certificate false to leave the certificate of the ticket out.
  * @return Size of the NSP.
  */
-static size_t build_test_nsp(uint8_t *out, const uint8_t *program, const uint8_t *listed_program) {
+static size_t build_test_nsp(uint8_t *out, const uint8_t *program, const uint8_t *listed_program, bool has_certificate) {
     const uint8_t *contents[] = { listed_program };
     const size_t sizes[] = { sizeof(PROGRAM_DATA) };
     const uint8_t types[] = { CONTENT_TYPE_PROGRAM };
@@ -377,7 +383,7 @@ static size_t build_test_nsp(uint8_t *out, const uint8_t *program, const uint8_t
         { "0100000000001000000000000000000a.tik", TICKET_DATA, sizeof(TICKET_DATA) },
         { "0100000000001000000000000000000a.cert", TICKET_DATA, sizeof(TICKET_DATA) },
     };
-    return build_partition(out, false, files, 4, 0);
+    return build_partition(out, false, files, has_certificate ? 4 : 3, 0);
 }
 
 /**
@@ -412,14 +418,14 @@ static void test_installer(void) {
     uint8_t *package = calloc(1, PACKAGE_CAPACITY);
     InstallError error = INSTALL_ERROR_NONE;
 
-    size_t size = build_test_nsp(package, PROGRAM_DATA, PROGRAM_DATA);
+    size_t size = build_test_nsp(package, PROGRAM_DATA, PROGRAM_DATA, true);
     CHECK(install_package(package, size, &error));
     CHECK_INT_EQ(error, INSTALL_ERROR_NONE);
 
     // A byte changed in the program no longer matches the content id it is named after
     uint8_t damaged[sizeof(PROGRAM_DATA)];
     memcpy(damaged, PROGRAM_DATA, sizeof(damaged));
-    size = build_test_nsp(package, PROGRAM_DATA, PROGRAM_DATA);
+    size = build_test_nsp(package, PROGRAM_DATA, PROGRAM_DATA, true);
     for (size_t index = 0; index + sizeof(PROGRAM_DATA) <= size; index++) {
         if (memcmp(package + index, PROGRAM_DATA, sizeof(PROGRAM_DATA)) != 0) continue;
 
@@ -432,9 +438,144 @@ static void test_installer(void) {
 
     // The .cnmt lists a program the package does not hold
     damaged[0] ^= 0xFF;
-    size = build_test_nsp(package, PROGRAM_DATA, damaged);
+    size = build_test_nsp(package, PROGRAM_DATA, damaged, true);
     CHECK(!install_package(package, size, &error));
     CHECK_INT_EQ(error, INSTALL_ERROR_META);
+    free(package);
+}
+
+/**
+ * @brief Calls a function on each content the simulated install holds.
+ * @param action Function given the path of the content, NULL to only count them.
+ * @return Number of contents.
+ */
+static int visit_installed_contents(void (*action)(const char *path)) {
+    DIR *folder = opendir(CONTENT_FOLDER);
+    if (folder == NULL) return 0;
+
+    int count = 0;
+    struct dirent *entry;
+    while ((entry = readdir(folder)) != NULL) {
+        if (strstr(entry->d_name, ".nca") == NULL) continue;
+
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", CONTENT_FOLDER, entry->d_name);
+        if (action != NULL) action(path);
+        count++;
+    }
+
+    closedir(folder);
+    return count;
+}
+
+/**
+ * @brief Removes a file, as an action of visit_installed_contents().
+ * @param path Path of the file.
+ */
+static void remove_content(const char *path) {
+    remove(path);
+}
+
+/**
+ * @brief Empties the simulated install, so that a test only sees what it wrote.
+ */
+static void clear_installed_contents(void) {
+    visit_installed_contents(remove_content);
+}
+
+/**
+ * @brief Step of the simulated install made to fail, and the reason the installer must give.
+ */
+typedef struct {
+    InstallDesktopStep step;
+    int successes;
+    InstallError error;
+} FailureCase;
+
+/**
+ * The program is created, written by pieces of 9 bytes at most and registered before the meta NCA, then the ticket is
+ * imported, then the title recorded. Each case fails once the program is registered, so that the installer must
+ * remove it.
+ */
+static const FailureCase FAILURE_CASES[] = {
+    { INSTALL_DESKTOP_STEP_CREATE, 1, INSTALL_ERROR_WRITE },
+    { INSTALL_DESKTOP_STEP_WRITE, 8, INSTALL_ERROR_WRITE },
+    { INSTALL_DESKTOP_STEP_REGISTER, 1, INSTALL_ERROR_WRITE },
+    { INSTALL_DESKTOP_STEP_TICKET, 0, INSTALL_ERROR_TICKET },
+    { INSTALL_DESKTOP_STEP_COMMIT, 0, INSTALL_ERROR_RECORD },
+};
+
+/**
+ * @brief Checks that a step the console refuses fails the installation with its reason, and leaves no content behind.
+ */
+static void test_installer_refused_steps(void) {
+    uint8_t *package = calloc(1, PACKAGE_CAPACITY);
+    size_t size = build_test_nsp(package, PROGRAM_DATA, PROGRAM_DATA, true);
+    int case_count = (int)(sizeof(FAILURE_CASES) / sizeof(FAILURE_CASES[0]));
+    for (int index = 0; index < case_count; index++) {
+        const FailureCase *failure = &FAILURE_CASES[index];
+        clear_installed_contents();
+        install_desktop_fail_at(failure->step, failure->successes);
+        InstallError error = INSTALL_ERROR_NONE;
+        CHECK(!install_package(package, size, &error));
+        CHECK_INT_EQ(error, failure->error);
+        CHECK_INT_EQ(visit_installed_contents(NULL), 0);
+    }
+
+    install_desktop_fail_at(INSTALL_DESKTOP_STEP_NONE, 0);
+    free(package);
+}
+
+/**
+ * @brief Checks that a package cut before its end, or an installation dropped before it finished, leaves no content
+ * behind.
+ */
+static void test_installer_interrupted(void) {
+    uint8_t *package = calloc(1, PACKAGE_CAPACITY);
+    size_t size = build_test_nsp(package, PROGRAM_DATA, PROGRAM_DATA, true);
+    InstallError error = INSTALL_ERROR_NONE;
+
+    // Cut in the ticket, once both NCAs are registered: the ticket and its certificate take 14 bytes at the end
+    clear_installed_contents();
+    CHECK(!install_package(package, size - 10, &error));
+    CHECK_INT_EQ(error, INSTALL_ERROR_PACKAGE);
+    CHECK_INT_EQ(visit_installed_contents(NULL), 0);
+
+    // Dropped while the meta NCA is written, as when the client goes away: the program is registered by then
+    clear_installed_contents();
+    Installer *installer = installer_begin(PACKAGE_FORMAT_NSP, INSTALL_STORAGE_SD_CARD);
+    CHECK(installer != NULL);
+    CHECK(installer_feed(installer, package, size - 40));
+    installer_free(installer);
+    CHECK_INT_EQ(visit_installed_contents(NULL), 0);
+    free(package);
+}
+
+/**
+ * @brief Checks the packages that are whole but cannot be installed: a ticket without its certificate, and no
+ * metadata at all.
+ */
+static void test_installer_incomplete_package(void) {
+    uint8_t *package = calloc(1, PACKAGE_CAPACITY);
+    InstallError error = INSTALL_ERROR_NONE;
+
+    clear_installed_contents();
+    size_t size = build_test_nsp(package, PROGRAM_DATA, PROGRAM_DATA, false);
+    CHECK(!install_package(package, size, &error));
+    CHECK_INT_EQ(error, INSTALL_ERROR_TICKET);
+    CHECK_INT_EQ(visit_installed_contents(NULL), 0);
+
+    // A program alone, without the meta NCA that says which title it belongs to
+    char program_name[64];
+    name_nca(PROGRAM_DATA, sizeof(PROGRAM_DATA), ".nca", program_name);
+    TestFile files[] = {
+        { program_name, PROGRAM_DATA, sizeof(PROGRAM_DATA) },
+    };
+    clear_installed_contents();
+    size = build_partition(package, false, files, 1, 0);
+    CHECK(!install_package(package, size, &error));
+    CHECK_INT_EQ(error, INSTALL_ERROR_META);
+    CHECK_INT_EQ(visit_installed_contents(NULL), 0);
     free(package);
 }
 
@@ -509,6 +650,9 @@ int main(void) {
     test_read_xci();
     test_content_meta();
     test_installer();
+    test_installer_refused_steps();
+    test_installer_interrupted();
+    test_installer_incomplete_package();
     test_compressed_installer();
     return TEST_RESULT();
 }
